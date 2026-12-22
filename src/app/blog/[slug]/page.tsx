@@ -1,8 +1,18 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
+import {
+  computeReadingTime,
+  computeWordCount,
+  extractToc,
+  getSiteUrl,
+  parseFaqJson,
+  resolveAbsoluteImageUrl,
+} from "@/lib/blog-seo";
 import { PublicLayout } from "@/components/design/PublicLayout";
 import { BlogPostReaderClient, BlogPostItem } from "@/components/design/BlogPostReaderClient";
+
+export const dynamic = "force-dynamic";
 
 interface BlogPostPageProps {
   params: Promise<{ slug: string }>;
@@ -10,14 +20,15 @@ interface BlogPostPageProps {
 
 function toIsoDate(d: Date | string | null | undefined, fallback?: string): string {
   if (!d) return fallback || new Date().toISOString();
-  if (d instanceof Date) return isNaN(d.getTime()) ? (fallback || new Date().toISOString()) : d.toISOString();
+  if (d instanceof Date) return isNaN(d.getTime()) ? fallback || new Date().toISOString() : d.toISOString();
   const parsed = new Date(d);
-  return isNaN(parsed.getTime()) ? (fallback || new Date().toISOString()) : parsed.toISOString();
+  return isNaN(parsed.getTime()) ? fallback || new Date().toISOString() : parsed.toISOString();
 }
 
 export async function generateMetadata({ params }: BlogPostPageProps): Promise<Metadata> {
   const { slug } = await params;
   if (!slug) return { title: "Article introuvable" };
+  const siteUrl = getSiteUrl();
 
   try {
     const post = await prisma.blogPost.findUnique({
@@ -35,32 +46,68 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
     const title = post.seoTitle || post.title;
     const description = post.seoDescription || post.excerpt;
     const canonical = `/blog/${post.slug}`;
-    const images = post.coverImage ? [post.coverImage] : ["https://smmaroc.site/opengraph-image"];
+    const absoluteImage = resolveAbsoluteImageUrl(post.coverImage, siteUrl);
+    const imageAlt = post.coverImageAlt || title;
 
-    const publishedTime = post.publishedAt ? toIsoDate(post.publishedAt) : undefined;
-    const modifiedTime = (post.updatedAt || post.createdAt) ? toIsoDate(post.updatedAt || post.createdAt) : undefined;
+    const tags = (post.tags || "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const secondary = (post.secondaryKeywords || "")
+      .split(",")
+      .map((k) => k.trim())
+      .filter(Boolean);
+    const keywords = Array.from(
+      new Set([post.focusKeyword || "", ...secondary, ...tags].filter(Boolean))
+    );
+
+    const publishedTime = post.publishedAt ? toIsoDate(post.publishedAt) : toIsoDate(post.createdAt);
+    const modifiedTime = toIsoDate(post.updatedAt || post.createdAt);
 
     return {
       title,
       description,
+      keywords: keywords.length > 0 ? keywords : undefined,
       alternates: {
         canonical,
+      },
+      robots: {
+        index: true,
+        follow: true,
+        googleBot: {
+          index: true,
+          follow: true,
+          "max-image-preview": "large",
+          "max-snippet": -1,
+          "max-video-preview": -1,
+        },
       },
       openGraph: {
         title,
         description,
-        url: `https://smmaroc.site${canonical}`,
+        url: `${siteUrl}${canonical}`,
+        siteName: "SMMaroc",
+        locale: "fr_MA",
         type: "article",
         publishedTime,
         modifiedTime,
+        section: post.category,
+        tags: tags.length > 0 ? tags : undefined,
         authors: [post.authorName || "Équipe SMMaroc"],
-        images: images.map((url) => ({ url, alt: title })),
+        images: [
+          {
+            url: absoluteImage,
+            width: 1376,
+            height: 768,
+            alt: imageAlt,
+          },
+        ],
       },
       twitter: {
         card: "summary_large_image",
         title,
         description,
-        images,
+        images: [absoluteImage],
       },
     };
   } catch {
@@ -74,6 +121,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     notFound();
   }
 
+  const siteUrl = getSiteUrl();
   const post = await prisma.blogPost.findUnique({
     where: { slug },
   });
@@ -83,48 +131,78 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
   }
 
   // Increment views count asynchronously
-  await prisma.blogPost.update({
-    where: { id: post.id },
-    data: { viewsCount: { increment: 1 } },
-  }).catch(() => {});
+  await prisma.blogPost
+    .update({
+      where: { id: post.id },
+      data: { viewsCount: { increment: 1 } },
+    })
+    .catch(() => {});
 
-  // Fetch related posts from same category
-  const relatedPosts = await prisma.blogPost.findMany({
+  // Fetch related posts (same category first, fallback to latest published)
+  let relatedPosts = await prisma.blogPost.findMany({
     where: {
       category: post.category,
       isPublished: true,
       id: { not: post.id },
     },
     take: 3,
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
   });
 
-  const postUrl = `https://smmaroc.site/blog/${post.slug}`;
+  if (relatedPosts.length < 3) {
+    const excludeIds = [post.id, ...relatedPosts.map((r) => r.id)];
+    const extra = await prisma.blogPost.findMany({
+      where: {
+        isPublished: true,
+        id: { notIn: excludeIds },
+      },
+      take: 3 - relatedPosts.length,
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+    });
+    relatedPosts = [...relatedPosts, ...extra];
+  }
+
+  const postUrl = `${siteUrl}/blog/${post.slug}`;
   const publishedDateIso = toIsoDate(post.publishedAt || post.createdAt);
   const modifiedDateIso = toIsoDate(post.updatedAt || post.createdAt);
-  const coverImg = post.coverImage || "https://smmaroc.site/opengraph-image";
+  const coverImgAbs = resolveAbsoluteImageUrl(post.coverImage, siteUrl);
+  const faqItems = parseFaqJson(post.faqJson);
+  const toc = extractToc(post.content);
+  const wordCount = post.wordCount > 0 ? post.wordCount : computeWordCount(post.content);
+  const readingTimeMin =
+    post.readingTimeMin > 0 ? post.readingTimeMin : computeReadingTime(wordCount);
+
+  const keywordsArr = Array.from(
+    new Set(
+      [
+        post.focusKeyword || "",
+        ...(post.secondaryKeywords || "").split(",").map((k) => k.trim()),
+        ...(post.tags || "").split(",").map((t) => t.trim()),
+      ].filter(Boolean)
+    )
+  );
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
-    "itemListElement": [
+    itemListElement: [
       {
         "@type": "ListItem",
-        "position": 1,
-        "name": "Accueil",
-        "item": "https://smmaroc.site",
+        position: 1,
+        name: "Accueil",
+        item: siteUrl,
       },
       {
         "@type": "ListItem",
-        "position": 2,
-        "name": "Blog",
-        "item": "https://smmaroc.site/blog",
+        position: 2,
+        name: "Blog",
+        item: `${siteUrl}/blog`,
       },
       {
         "@type": "ListItem",
-        "position": 3,
-        "name": post.title,
-        "item": postUrl,
+        position: 3,
+        name: post.title,
+        item: postUrl,
       },
     ],
   };
@@ -133,32 +211,60 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
     "@id": `${postUrl}#article`,
-    "headline": post.title,
-    "description": post.excerpt,
-    "image": coverImg,
-    "datePublished": publishedDateIso,
-    "dateModified": modifiedDateIso,
-    "author": {
-      "@type": "Person",
-      "name": post.authorName || "Équipe SMMaroc",
+    headline: post.seoTitle || post.title,
+    alternativeHeadline: post.title,
+    description: post.seoDescription || post.excerpt,
+    image: {
+      "@type": "ImageObject",
+      url: coverImgAbs,
+      width: 1376,
+      height: 768,
+      caption: post.coverImageAlt || post.title,
     },
-    "publisher": {
+    datePublished: publishedDateIso,
+    dateModified: modifiedDateIso,
+    wordCount,
+    timeRequired: `PT${readingTimeMin}M`,
+    keywords: keywordsArr.length > 0 ? keywordsArr.join(", ") : undefined,
+    isAccessibleForFree: true,
+    author: {
       "@type": "Organization",
-      "@id": "https://smmaroc.site/#organization",
-      "name": "SMMaroc",
-      "url": "https://smmaroc.site",
-      "logo": {
+      name: post.authorName || "Équipe SMMaroc",
+      url: siteUrl,
+    },
+    publisher: {
+      "@type": "Organization",
+      "@id": `${siteUrl}/#organization`,
+      name: "SMMaroc",
+      url: siteUrl,
+      logo: {
         "@type": "ImageObject",
-        "url": "https://smmaroc.site/icons/icon-512.png",
+        url: `${siteUrl}/smmaroc-logo.png`,
       },
     },
-    "mainEntityOfPage": {
+    mainEntityOfPage: {
       "@type": "WebPage",
       "@id": postUrl,
     },
-    "articleSection": post.category,
-    "inLanguage": "fr-FR",
+    articleSection: post.category,
+    inLanguage: "fr-MA",
   };
+
+  const faqJsonLd =
+    faqItems.length > 0
+      ? {
+          "@context": "https://schema.org",
+          "@type": "FAQPage",
+          mainEntity: faqItems.map((item) => ({
+            "@type": "Question",
+            name: item.question,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: item.answer,
+            },
+          })),
+        }
+      : null;
 
   const clientPost: BlogPostItem = {
     id: post.id,
@@ -167,12 +273,18 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     excerpt: post.excerpt,
     content: post.content,
     coverImage: post.coverImage,
+    coverImageAlt: post.coverImageAlt,
     category: post.category,
     tags: post.tags,
-    readingTimeMin: 4,
+    readingTimeMin,
+    wordCount,
     viewsCount: (post.viewsCount || 0) + 1,
     authorName: post.authorName,
-    publishedAt: post.publishedAt ? toIsoDate(post.publishedAt) : null,
+    publishedAt: publishedDateIso,
+    updatedAt: modifiedDateIso,
+    faq: faqItems,
+    toc,
+    canonicalUrl: postUrl,
   };
 
   const clientRelated: BlogPostItem[] = relatedPosts.map((r) => ({
@@ -182,12 +294,14 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     excerpt: r.excerpt,
     content: r.content,
     coverImage: r.coverImage,
+    coverImageAlt: r.coverImageAlt,
     category: r.category,
     tags: r.tags,
-    readingTimeMin: 4,
+    readingTimeMin: r.readingTimeMin || computeReadingTime(computeWordCount(r.content)),
+    wordCount: r.wordCount || computeWordCount(r.content),
     viewsCount: r.viewsCount || 0,
     authorName: r.authorName,
-    publishedAt: r.publishedAt ? toIsoDate(r.publishedAt) : null,
+    publishedAt: toIsoDate(r.publishedAt || r.createdAt),
   }));
 
   return (
@@ -200,6 +314,12 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(blogPostingJsonLd) }}
       />
+      {faqJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        />
+      )}
       <BlogPostReaderClient post={clientPost} related={clientRelated} />
     </PublicLayout>
   );

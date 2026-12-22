@@ -1,18 +1,23 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { 
-  Search, Clock, Eye, ArrowRight, Sparkles, 
-  BookOpen, ChevronRight 
+import {
+  Search,
+  Clock,
+  ArrowRight,
+  Sparkles,
+  BookOpen,
+  ChevronRight,
 } from "lucide-react";
 
-interface BlogPost {
+export interface BlogIndexPost {
   id: string;
   title: string;
   slug: string;
   excerpt: string;
   coverImage: string | null;
+  coverImageAlt?: string | null;
   category: string;
   tags?: string | string[] | null;
   readingTimeMin?: number;
@@ -21,13 +26,27 @@ interface BlogPost {
   publishedAt: string;
 }
 
-const CATEGORIES = ["TOUS", "Guides", "Actualités", "Instagram", "TikTok", "YouTube", "Stratégie"];
+const CATEGORIES = [
+  "TOUS",
+  "Guides",
+  "Instagram",
+  "TikTok",
+  "YouTube",
+  "Facebook",
+  "Stratégie",
+  "E-commerce",
+];
 
-export function BlogClientIndex() {
-  const [posts, setPosts] = useState<BlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
+interface BlogClientIndexProps {
+  initialPosts?: BlogIndexPost[];
+}
+
+export function BlogClientIndex({ initialPosts }: BlogClientIndexProps) {
+  const [posts, setPosts] = useState<BlogIndexPost[]>(initialPosts || []);
+  const [loading, setLoading] = useState(!initialPosts);
   const [selectedCategory, setSelectedCategory] = useState("TOUS");
   const [searchQuery, setSearchQuery] = useState("");
+  const isInitialMount = useRef(Boolean(initialPosts));
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -49,11 +68,15 @@ export function BlogClientIndex() {
   }, [searchQuery, selectedCategory]);
 
   useEffect(() => {
+    if (isInitialMount.current && selectedCategory === "TOUS" && !searchQuery) {
+      isInitialMount.current = false;
+      return;
+    }
     const timer = setTimeout(() => {
       fetchPosts();
     }, 250);
     return () => clearTimeout(timer);
-  }, [fetchPosts]);
+  }, [fetchPosts, selectedCategory, searchQuery]);
 
   const featuredPost = posts[0];
   const gridPosts = posts.slice(1);
@@ -132,10 +155,11 @@ export function BlogClientIndex() {
                     {featuredPost.coverImage ? (
                       <Image
                         src={featuredPost.coverImage}
-                        alt={featuredPost.title}
+                        alt={featuredPost.coverImageAlt || featuredPost.title}
                         fill
                         className="object-cover group-hover:scale-105 transition-transform duration-300"
                         unoptimized
+                        priority
                       />
                     ) : (
                       <div className="h-full w-full flex items-center justify-center bg-coral-tint text-coral font-bold text-2xl">
@@ -155,13 +179,17 @@ export function BlogClientIndex() {
                           ~{featuredPost.readingTimeMin || 4} min de lecture
                         </span>
                         <span>•</span>
-                        <span>{new Date(featuredPost.publishedAt).toLocaleDateString("fr-FR", { dateStyle: "long" })}</span>
+                        <span>
+                          {featuredPost.publishedAt
+                            ? new Date(featuredPost.publishedAt).toLocaleDateString("fr-FR", {
+                                dateStyle: "long",
+                              })
+                            : "Récemment"}
+                        </span>
                       </div>
 
                       <h2 className="text-2xl font-bold text-ink group-hover:text-coral transition-colors line-clamp-2">
-                        <Link href={`/blog/${featuredPost.slug}`}>
-                          {featuredPost.title}
-                        </Link>
+                        <Link href={`/blog/${featuredPost.slug}`}>{featuredPost.title}</Link>
                       </h2>
 
                       <p className="mt-3 text-sm text-ink-soft leading-relaxed line-clamp-3">
@@ -200,7 +228,7 @@ export function BlogClientIndex() {
                         {post.coverImage ? (
                           <Image
                             src={post.coverImage}
-                            alt={post.title}
+                            alt={post.coverImageAlt || post.title}
                             fill
                             className="object-cover group-hover:scale-105 transition-transform duration-300"
                             unoptimized
@@ -220,13 +248,15 @@ export function BlogClientIndex() {
                           <div className="flex items-center gap-2 text-[11px] text-muted-foreground mb-2">
                             <span>~{post.readingTimeMin || 3} min</span>
                             <span>•</span>
-                            <span>{new Date(post.publishedAt).toLocaleDateString("fr-FR")}</span>
+                            <span>
+                              {post.publishedAt
+                                ? new Date(post.publishedAt).toLocaleDateString("fr-FR")
+                                : "Récemment"}
+                            </span>
                           </div>
 
                           <h4 className="text-base font-bold text-ink group-hover:text-coral transition-colors line-clamp-2">
-                            <Link href={`/blog/${post.slug}`}>
-                              {post.title}
-                            </Link>
+                            <Link href={`/blog/${post.slug}`}>{post.title}</Link>
                           </h4>
 
                           <p className="mt-2 text-xs text-ink-soft leading-relaxed line-clamp-2">

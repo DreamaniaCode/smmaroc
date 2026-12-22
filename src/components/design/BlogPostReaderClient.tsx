@@ -3,10 +3,23 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { 
-  Clock, Eye, ArrowLeft, MessageCircle, Send, 
-  Twitter, Copy, Check, ChevronRight, Sparkles 
+import {
+  Clock,
+  Eye,
+  MessageCircle,
+  Send,
+  Twitter,
+  Copy,
+  Check,
+  ChevronRight,
+  Sparkles,
+  List,
+  HelpCircle,
+  ChevronDown,
+  FileText,
 } from "lucide-react";
+import type { BlogFaqItem, TocItem } from "@/lib/blog-seo";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
 export interface BlogPostItem {
   id: string;
@@ -15,12 +28,18 @@ export interface BlogPostItem {
   excerpt: string;
   content: string;
   coverImage: string | null;
+  coverImageAlt?: string | null;
   category: string;
   tags?: string | string[] | null;
   readingTimeMin?: number;
+  wordCount?: number;
   viewsCount: number;
   authorName: string;
   publishedAt: string | Date | null;
+  updatedAt?: string | Date | null;
+  faq?: BlogFaqItem[];
+  toc?: TocItem[];
+  canonicalUrl?: string;
 }
 
 interface BlogPostReaderClientProps {
@@ -31,6 +50,8 @@ interface BlogPostReaderClientProps {
 export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProps) {
   const [copied, setCopied] = useState(false);
 
+  const shareUrl = post.canonicalUrl || `/blog/${post.slug}`;
+
   const copyUrl = () => {
     if (typeof window !== "undefined") {
       navigator.clipboard.writeText(window.location.href);
@@ -40,36 +61,56 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
   };
 
   const getShareUrl = (platform: "whatsapp" | "telegram" | "twitter") => {
-    if (typeof window === "undefined" || !post) return "#";
-    const currentUrl = window.location.href;
     const title = post.title;
-
     switch (platform) {
       case "whatsapp":
-        return `https://api.whatsapp.com/send?text=${encodeURIComponent(title + " - " + currentUrl)}`;
+        return `https://api.whatsapp.com/send?text=${encodeURIComponent(title + " - " + shareUrl)}`;
       case "telegram":
-        return `https://t.me/share/url?url=${encodeURIComponent(currentUrl)}&text=${encodeURIComponent(title)}`;
+        return `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(title)}`;
       case "twitter":
-        return `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(currentUrl)}`;
+        return `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(shareUrl)}`;
     }
   };
 
-  const publishedDateStr = post.publishedAt 
+  const publishedDateStr = post.publishedAt
     ? new Date(post.publishedAt).toLocaleDateString("fr-FR", { dateStyle: "long" })
     : "Récemment";
 
-  const tagsList = typeof post.tags === "string" 
-    ? post.tags.split(",").map((t) => t.trim()).filter(Boolean)
-    : Array.isArray(post.tags) ? post.tags : [];
+  const updatedDateStr = post.updatedAt
+    ? new Date(post.updatedAt).toLocaleDateString("fr-FR", { dateStyle: "long" })
+    : null;
+
+  const showUpdated = Boolean(
+    updatedDateStr &&
+      post.publishedAt &&
+      new Date(post.updatedAt!).getTime() - new Date(post.publishedAt).getTime() > 24 * 60 * 60 * 1000
+  );
+
+  const tagsList =
+    typeof post.tags === "string"
+      ? post.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : Array.isArray(post.tags)
+        ? post.tags
+        : [];
+
+  const toc = post.toc || [];
+  const faq = post.faq || [];
 
   return (
     <div className="bg-background min-h-screen py-8 md:py-12">
       <div className="mx-auto max-w-4xl px-4 sm:px-6">
         {/* Breadcrumbs */}
         <nav aria-label="Fil d'ariane" className="flex items-center gap-2 text-xs text-muted-foreground mb-6">
-          <Link href="/" className="hover:text-ink">Accueil</Link>
+          <Link href="/" className="hover:text-ink">
+            Accueil
+          </Link>
           <span>/</span>
-          <Link href="/blog" className="hover:text-ink">Blog</Link>
+          <Link href="/blog" className="hover:text-ink">
+            Blog
+          </Link>
           <span>/</span>
           <span className="text-ink truncate max-w-[200px] sm:max-w-none font-medium">
             {post.title}
@@ -88,6 +129,15 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
                 <Clock size={13} />
                 ~{post.readingTimeMin || 4} min de lecture
               </span>
+              {post.wordCount && post.wordCount > 0 ? (
+                <>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="flex items-center gap-1 text-muted-foreground">
+                    <FileText size={13} />
+                    {post.wordCount.toLocaleString("fr-FR")} mots
+                  </span>
+                </>
+              ) : null}
               <span className="text-muted-foreground">•</span>
               <span className="flex items-center gap-1 text-muted-foreground font-mono">
                 <Eye size={13} />
@@ -103,7 +153,7 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
               {post.excerpt}
             </p>
 
-            <div className="flex items-center justify-between pt-4 border-t border-border text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-border text-xs text-muted-foreground">
               <div className="flex items-center gap-3">
                 <div className="h-9 w-9 rounded-full bg-coral-tint text-coral font-bold flex items-center justify-center">
                   {post.authorName ? post.authorName[0] : "S"}
@@ -112,6 +162,7 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
                   <p className="font-semibold text-ink">{post.authorName}</p>
                   <p className="text-[11px]">
                     Publié le {publishedDateStr}
+                    {showUpdated ? ` • Mis à jour le ${updatedDateStr}` : ""}
                   </p>
                 </div>
               </div>
@@ -121,7 +172,7 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
                 <a
                   href={getShareUrl("whatsapp")}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
                   title="Partager sur WhatsApp"
                   aria-label="Partager sur WhatsApp"
@@ -131,7 +182,7 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
                 <a
                   href={getShareUrl("telegram")}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="p-2 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors"
                   title="Partager sur Telegram"
                   aria-label="Partager sur Telegram"
@@ -141,7 +192,7 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
                 <a
                   href={getShareUrl("twitter")}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="p-2 rounded-lg bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors"
                   title="Partager sur X (Twitter)"
                   aria-label="Partager sur X"
@@ -163,24 +214,101 @@ export function BlogPostReaderClient({ post, related }: BlogPostReaderClientProp
 
           {/* Cover Image */}
           {post.coverImage && (
-            <div className="relative h-72 sm:h-96 w-full rounded-2xl overflow-hidden border border-border bg-ivory-deep">
-              <Image
-                src={post.coverImage}
-                alt={post.title}
-                fill
-                className="object-cover"
-                priority
-                unoptimized
-              />
-            </div>
+            <figure className="space-y-2">
+              <div className="relative h-64 sm:h-[420px] w-full rounded-2xl overflow-hidden border border-border bg-ivory-deep">
+                <Image
+                  src={post.coverImage}
+                  alt={post.coverImageAlt || post.title}
+                  fill
+                  className="object-cover"
+                  priority
+                  unoptimized
+                />
+              </div>
+              {post.coverImageAlt && (
+                <figcaption className="text-xs text-muted-foreground text-center">
+                  {post.coverImageAlt}
+                </figcaption>
+              )}
+            </figure>
           )}
 
-          {/* Article Content Prose */}
-          <div className="prose prose-slate max-w-none text-ink text-base sm:text-lg leading-relaxed space-y-6">
-            <div className="whitespace-pre-wrap font-sans">
-              {post.content}
-            </div>
+          {/* Table of Contents (Sommaire) */}
+          {toc.length >= 2 && (
+            <nav
+              aria-label="Sommaire de l'article"
+              className="rounded-2xl border border-border bg-card p-5 sm:p-6"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-coral flex items-center gap-2 mb-3">
+                <List size={15} />
+                Sommaire de l&apos;article
+              </p>
+              <ul className="space-y-1.5 text-sm">
+                {toc.map((item) => (
+                  <li key={item.id} className={item.level === 3 ? "pl-5" : ""}>
+                    <a
+                      href={`#${item.id}`}
+                      className={`hover:text-coral transition-colors inline-flex items-center gap-2 ${
+                        item.level === 2 ? "font-semibold text-ink" : "text-ink-soft text-[13px]"
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-coral/60 shrink-0" />
+                      {item.text}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
+
+          {/* Rendered Markdown Article Body */}
+          <div className="max-w-none">
+            <MarkdownRenderer content={post.content} />
           </div>
+
+          {/* Structured FAQ Section matching FAQPage JSON-LD */}
+          {faq.length > 0 && (
+            <section
+              id="faq"
+              aria-labelledby="faq-heading"
+              className="rounded-2xl border border-border bg-card p-6 sm:p-8 space-y-4 scroll-mt-24"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-coral-tint text-coral">
+                  <HelpCircle size={18} />
+                </div>
+                <div>
+                  <h2 id="faq-heading" className="text-xl sm:text-2xl font-extrabold text-ink">
+                    Questions fréquentes (FAQ)
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Réponses rapides aux questions les plus posées sur ce sujet
+                  </p>
+                </div>
+              </div>
+
+              <div className="divide-y divide-border pt-2">
+                {faq.map((item, idx) => (
+                  <details
+                    key={idx}
+                    open={idx === 0}
+                    className="group py-4 first:pt-2 last:pb-0"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-bold text-ink text-sm sm:text-base hover:text-coral transition-colors">
+                      <span>{item.question}</span>
+                      <ChevronDown
+                        size={18}
+                        className="shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+                      />
+                    </summary>
+                    <p className="mt-3 text-sm text-ink-soft leading-relaxed pr-6">
+                      {item.answer}
+                    </p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Tags */}
           {tagsList.length > 0 && (

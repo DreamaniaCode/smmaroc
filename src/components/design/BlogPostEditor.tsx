@@ -1,29 +1,73 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { 
-  ArrowLeft, Save, Eye, Edit3, Image as ImageIcon, 
-  Sparkles, Globe, Tag, CheckCircle2, AlertTriangle 
+import {
+  ArrowLeft,
+  Save,
+  Eye,
+  Edit3,
+  Image as ImageIcon,
+  Sparkles,
+  Globe,
+  CheckCircle2,
+  AlertTriangle,
+  HelpCircle,
+  Plus,
+  Trash2,
+  Loader2,
+  SearchCheck,
+  ExternalLink,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Info,
 } from "lucide-react";
+import {
+  analyzeBlogSeo,
+  BlogFaqItem,
+  getSiteUrl,
+  parseFaqJson,
+  slugify,
+} from "@/lib/blog-seo";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
-interface BlogPostData {
+export interface BlogPostData {
   id?: string;
   title: string;
   slug: string;
   excerpt: string;
   content: string;
   coverImage: string | null;
+  coverImageAlt?: string | null;
   category: string;
   tags: string | string[] | null;
   isPublished: boolean;
   seoTitle?: string | null;
   seoDescription?: string | null;
+  focusKeyword?: string | null;
+  secondaryKeywords?: string | null;
+  faqJson?: string | null;
+  gscSubmittedAt?: string | null;
+  gscIndexStatus?: string | null;
+  gscLastInspectedAt?: string | null;
+  gscLastResult?: string | null;
 }
 
-export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPostData; isEdit?: boolean }) {
+interface BlogPostEditorProps {
+  initialData?: BlogPostData;
+  isEdit?: boolean;
+  openAiByDefault?: boolean;
+}
+
+export function BlogPostEditor({
+  initialData,
+  isEdit,
+  openAiByDefault,
+}: BlogPostEditorProps) {
   const router = useRouter();
+  const siteUrl = getSiteUrl();
 
   const getInitialTags = () => {
     if (!initialData?.tags) return "SMM, Maroc, Réseaux Sociaux";
@@ -37,36 +81,241 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
     excerpt: initialData?.excerpt || "",
     content: initialData?.content || "",
     coverImage: initialData?.coverImage || "",
+    coverImageAlt: initialData?.coverImageAlt || "",
     category: initialData?.category || "Guides",
     isPublished: initialData?.isPublished ?? true,
     seoTitle: initialData?.seoTitle || "",
     seoDescription: initialData?.seoDescription || "",
+    focusKeyword: initialData?.focusKeyword || "",
+    secondaryKeywords: initialData?.secondaryKeywords || "",
   });
 
   const [tagsInput, setTagsInput] = useState(getInitialTags());
+  const [faqItems, setFaqItems] = useState<BlogFaqItem[]>(() =>
+    parseFaqJson(initialData?.faqJson)
+  );
   const [editorMode, setEditorMode] = useState<"edit" | "preview">("edit");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [autoSlug, setAutoSlug] = useState(!isEdit);
 
-  const generateSlug = (text: string) => {
-    return text
-      .toLowerCase()
-      .trim()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-  };
+  // Google AI Generator state
+  const [showAiPanel, setShowAiPanel] = useState(Boolean(openAiByDefault || !isEdit));
+  const [aiStatus, setAiStatus] = useState<{
+    geminiConfigured: boolean;
+    gscConfigured: boolean;
+    gscSiteUrl: string;
+    textModel: string;
+    imageModel: string;
+  } | null>(null);
+  const [aiTopic, setAiTopic] = useState("");
+  const [aiKeyword, setAiKeyword] = useState("");
+  const [aiCategory, setAiCategory] = useState("Guides");
+  const [aiWords, setAiWords] = useState(1500);
+  const [aiTone, setAiTone] = useState("Expert, pédagogique et orienté action (marché Maroc)");
+  const [aiExtra, setAiExtra] = useState("");
+  const [aiGenImage, setAiGenImage] = useState(true);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [generatingImage, setGeneratingImage] = useState(false);
+  const [groundingSources, setGroundingSources] = useState<Array<{ title: string; url: string }>>([]);
+  const [warning, setWarning] = useState("");
+
+  // GSC state
+  const [gscStatus, setGscStatus] = useState(initialData?.gscIndexStatus || "");
+  const [gscSubmittedAt, setGscSubmittedAt] = useState(initialData?.gscSubmittedAt || "");
+  const [gscInspectedAt, setGscInspectedAt] = useState(initialData?.gscLastInspectedAt || "");
+  const [gscDetails, setGscDetails] = useState<string>("");
+  const [gscBusy, setGscBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/blog/gsc")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setAiStatus({
+          geminiConfigured: Boolean(data.gemini?.configured),
+          gscConfigured: Boolean(data.gsc?.configured),
+          gscSiteUrl: data.gsc?.siteUrl || `${siteUrl}/`,
+          textModel: data.gemini?.textModel || "gemini-4-hydrogen",
+          imageModel: data.gemini?.imageModel || "gemini-nano-banana-2.1",
+        });
+      })
+      .catch(() => {});
+  }, [siteUrl]);
+
+  const seoAudit = useMemo(
+    () =>
+      analyzeBlogSeo({
+        title: form.title,
+        slug: form.slug,
+        seoTitle: form.seoTitle,
+        seoDescription: form.seoDescription,
+        content: form.content,
+        focusKeyword: form.focusKeyword,
+        coverImage: form.coverImage,
+        coverImageAlt: form.coverImageAlt,
+        faq: faqItems,
+        siteUrl,
+      }),
+    [form, faqItems, siteUrl]
+  );
 
   const handleTitleChange = (val: string) => {
     setForm((prev) => ({
       ...prev,
       title: val,
-      slug: autoSlug ? generateSlug(val) : prev.slug,
+      slug: autoSlug ? slugify(val) : prev.slug,
       seoTitle: prev.seoTitle || val,
     }));
+  };
+
+  const handleGenerateArticle = async () => {
+    if (!aiTopic.trim()) {
+      setError("Veuillez indiquer le sujet de l'article à générer.");
+      return;
+    }
+
+    setAiGenerating(true);
+    setError("");
+    setWarning("");
+    setSuccess("");
+    setGroundingSources([]);
+
+    try {
+      const res = await fetch("/api/blog/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: aiTopic.trim(),
+          focusKeyword: aiKeyword.trim() || undefined,
+          category: aiCategory,
+          targetWords: aiWords,
+          tone: aiTone,
+          extraInstructions: aiExtra.trim() || undefined,
+          generateImage: aiGenImage,
+          autoSave: false,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur lors de la génération IA.");
+
+      const a = data.article;
+      setForm((prev) => ({
+        ...prev,
+        title: a.title || prev.title,
+        slug: a.slug || slugify(a.title),
+        excerpt: a.excerpt || prev.excerpt,
+        content: a.contentMarkdown || prev.content,
+        coverImage: a.coverImage || prev.coverImage,
+        coverImageAlt: a.coverImageAlt || prev.coverImageAlt,
+        category: a.category || prev.category,
+        seoTitle: a.seoTitle || a.title,
+        seoDescription: a.seoDescription || a.excerpt,
+        focusKeyword: a.focusKeyword || aiKeyword,
+        secondaryKeywords: Array.isArray(a.secondaryKeywords)
+          ? a.secondaryKeywords.join(", ")
+          : prev.secondaryKeywords,
+      }));
+      setAutoSlug(false);
+      if (Array.isArray(a.tags) && a.tags.length > 0) {
+        setTagsInput(a.tags.join(", "));
+      }
+      if (Array.isArray(a.faq)) {
+        setFaqItems(a.faq);
+      }
+      if (a.coverImagePrompt) {
+        setImagePrompt(a.coverImagePrompt);
+      }
+      if (Array.isArray(data.groundingSources)) {
+        setGroundingSources(data.groundingSources);
+      }
+      if (data.imageWarning) {
+        setWarning(data.imageWarning);
+      }
+
+      setSuccess(
+        `Article SEO généré avec ${data.textModelUsed} (score SEO : ${data.seoAudit?.score ?? seoAudit.score}/100). Relisez et cliquez sur « Publier l'article ».`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleGenerateImage = async () => {
+    setGeneratingImage(true);
+    setError("");
+    setWarning("");
+    try {
+      const res = await fetch("/api/blog/generate-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: imagePrompt.trim() || undefined,
+          title: form.title || aiTopic,
+          slug: form.slug || slugify(form.title || aiTopic || "article"),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Impossible de générer l'image.");
+
+      setForm((prev) => ({
+        ...prev,
+        coverImage: data.coverImage,
+        coverImageAlt: prev.coverImageAlt || `${prev.title} — Guide SMMaroc`,
+      }));
+      setSuccess(`Photo de couverture IA générée (${data.modelUsed}) : ${data.coverImage}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
+
+  const handleGscAction = async (action: "submit_sitemap" | "inspect_url") => {
+    setGscBusy(action);
+    setError("");
+    setSuccess("");
+    setGscDetails("");
+
+    try {
+      const res = await fetch("/api/blog/gsc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          action === "inspect_url" ? { action, postId: initialData?.id } : { action }
+        ),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || data.message || "Erreur Google Search Console.");
+      }
+
+      if (action === "submit_sitemap") {
+        setGscSubmittedAt(data.submittedAt || new Date().toISOString());
+        setGscStatus("SUBMITTED");
+        setSuccess(`Sitemap soumis avec succès à Google Search Console (${data.sitemapUrl}).`);
+      } else {
+        setGscInspectedAt(new Date().toISOString());
+        setGscStatus(data.verdict === "PASS" ? "INDEXED" : data.verdict);
+        setGscDetails(
+          `Verdict : ${data.verdict} • État : ${data.coverageState}${
+            data.lastCrawlTime
+              ? ` • Dernier crawl : ${new Date(data.lastCrawlTime).toLocaleDateString("fr-FR")}`
+              : ""
+          }`
+        );
+        setSuccess("Inspection Google Search Console effectuée.");
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setGscBusy(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -81,6 +330,10 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
       return;
     }
 
+    const cleanedFaq = faqItems
+      .map((f) => ({ question: f.question.trim(), answer: f.answer.trim() }))
+      .filter((f) => f.question && f.answer);
+
     try {
       const url = isEdit ? `/api/blog/${initialData?.id}` : "/api/blog";
       const method = isEdit ? "PATCH" : "POST";
@@ -88,6 +341,8 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
       const payload = {
         ...form,
         tags: tagsInput,
+        faqJson: cleanedFaq.length > 0 ? JSON.stringify(cleanedFaq) : null,
+        submitToGsc: form.isPublished,
       };
 
       const res = await fetch(url, {
@@ -99,10 +354,15 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erreur lors de l'enregistrement");
 
-      setSuccess(isEdit ? "Article mis à jour avec succès !" : "Article créé avec succès !");
+      const gscNote =
+        data.gscSubmission?.ok === true ? " Sitemap soumis à Google Search Console !" : "";
+
+      setSuccess(
+        (isEdit ? "Article mis à jour avec succès !" : "Article créé avec succès !") + gscNote
+      );
       setTimeout(() => {
         router.push("/admin/blog");
-      }, 1000);
+      }, 900);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -110,11 +370,21 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
     }
   };
 
-  const wordCount = form.content.trim().split(/\s+/).filter(Boolean).length;
-  const estimatedReadingTime = Math.max(1, Math.round(wordCount / 200));
+  const scoreBadgeClass =
+    seoAudit.score >= 85
+      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+      : seoAudit.score >= 65
+        ? "bg-amber-50 text-amber-700 border-amber-200"
+        : "bg-red-50 text-red-700 border-red-200";
+
+  const previewTitle = form.seoTitle || form.title || "Titre SEO de votre article | SMMaroc";
+  const previewDesc =
+    form.seoDescription ||
+    form.excerpt ||
+    "Votre méta-description optimisée pour Google s'affichera ici (140 à 160 caractères recommandés).";
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 max-w-5xl">
+    <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl">
       {/* Top Bar */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -126,13 +396,15 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
           </Link>
           <div>
             <h1 className="text-xl font-bold text-ink">
-              {isEdit ? "Modifier l'article" : "Rédiger un nouvel article"}
+              {isEdit ? "Modifier l'article" : "Rédiger un nouvel article SEO"}
             </h1>
-            <p className="text-xs text-muted-foreground">Éditeur enrichi avec aperçu direct et métadonnées SEO</p>
+            <p className="text-xs text-muted-foreground">
+              Éditeur Markdown, générateur Google Gemini IA, photo Nano Banana &amp; Search Console
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold px-3 py-1.5 border border-border rounded-lg bg-card">
             <input
               type="checkbox"
@@ -140,12 +412,12 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
               onChange={(e) => setForm({ ...form, isPublished: e.target.checked })}
               className="rounded text-coral focus:ring-coral"
             />
-            {form.isPublished ? "Publier immédiatement" : "Enregistrer en brouillon"}
+            {form.isPublished ? "Publier & soumettre GSC" : "Enregistrer en brouillon"}
           </label>
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || aiGenerating}
             className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-coral hover:bg-coral-dark rounded-lg transition-colors shadow-sm disabled:opacity-50"
           >
             <Save size={16} />
@@ -156,25 +428,208 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
-          <AlertTriangle size={18} />
+          <AlertTriangle size={18} className="shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
+      {warning && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-center gap-2">
+          <Info size={18} className="shrink-0" />
+          <span>{warning}</span>
+        </div>
+      )}
+
       {success && (
-        <div className="p-4 rounded-xl bg-green-50 border border-green-200 text-green-700 text-sm flex items-center gap-2">
-          <CheckCircle2 size={18} />
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2">
+          <CheckCircle2 size={18} className="shrink-0" />
           <span>{success}</span>
         </div>
       )}
 
-      {/* Main Form Layout */}
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        {/* Left: Content Editor */}
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm">
+      {/* Google Gemini AI Generator Panel */}
+      <div className="rounded-2xl border border-coral/30 bg-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowAiPanel((prev) => !prev)}
+          className="w-full flex items-center justify-between px-5 py-4 bg-coral-tint/40 hover:bg-coral-tint/60 transition-colors text-left"
+        >
+          <div className="flex items-center gap-2.5">
+            <Sparkles size={18} className="text-coral" />
             <div>
-              <label className="block text-xs font-semibold text-ink">Titre de l&apos;article *</label>
+              <p className="text-sm font-bold text-ink">
+                Générateur d&apos;article SEO Google Gemini IA
+              </p>
+              <p className="text-[11px] text-ink-soft">
+                Google Search Grounding + liens internes vérifiés + liens externes + FAQ structurée + photo 16:9 Nano Banana
+              </p>
+            </div>
+          </div>
+          {showAiPanel ? <ChevronUp size={18} className="text-ink-soft" /> : <ChevronDown size={18} className="text-ink-soft" />}
+        </button>
+
+        {showAiPanel && (
+          <div className="p-5 space-y-4 border-t border-coral/20">
+            {aiStatus && !aiStatus.geminiConfigured && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center justify-between gap-3">
+                <span>
+                  Clé API Google Gemini non configurée. Ajoutez <code>GEMINI_API_KEY</code> pour activer la génération IA.
+                </span>
+                <Link
+                  href="/settings"
+                  className="font-bold underline shrink-0 hover:text-coral"
+                >
+                  Ouvrir Réglages
+                </Link>
+              </div>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  Sujet de l&apos;article *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Comment percer sur TikTok au Maroc en 2026 et vendre grâce aux lives"
+                  value={aiTopic}
+                  onChange={(e) => setAiTopic(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border px-3 text-sm bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  Mot-clé principal (optionnel)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: percer sur tiktok maroc"
+                  value={aiKeyword}
+                  onChange={(e) => setAiKeyword(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1">Catégorie</label>
+                  <select
+                    value={aiCategory}
+                    onChange={(e) => setAiCategory(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-border px-2.5 text-xs bg-background"
+                  >
+                    <option value="Guides">Guides</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="TikTok">TikTok</option>
+                    <option value="YouTube">YouTube</option>
+                    <option value="Facebook">Facebook</option>
+                    <option value="Stratégie">Stratégie</option>
+                    <option value="E-commerce">E-commerce</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1">Longueur</label>
+                  <select
+                    value={aiWords}
+                    onChange={(e) => setAiWords(Number(e.target.value))}
+                    className="h-10 w-full rounded-lg border border-border px-2.5 text-xs bg-background"
+                  >
+                    <option value={1200}>~1 200 mots</option>
+                    <option value={1500}>~1 500 mots</option>
+                    <option value={2000}>~2 000 mots</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">Ton rédactionnel</label>
+                <input
+                  type="text"
+                  value={aiTone}
+                  onChange={(e) => setAiTone(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  Instructions supplémentaires (optionnel)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Inclure un tableau comparatif Reels vs TikTok"
+                  value={aiExtra}
+                  onChange={(e) => setAiExtra(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aiGenImage}
+                  onChange={(e) => setAiGenImage(e.target.checked)}
+                  className="rounded text-coral focus:ring-coral"
+                />
+                Générer aussi la photo de couverture IA (Nano Banana 16:9)
+              </label>
+
+              <button
+                type="button"
+                onClick={handleGenerateArticle}
+                disabled={aiGenerating || !aiTopic.trim()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-coral hover:bg-coral-dark text-white text-xs font-semibold transition disabled:opacity-50"
+              >
+                {aiGenerating ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    Génération SEO en cours...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} />
+                    Générer avec Google Gemini IA
+                  </>
+                )}
+              </button>
+            </div>
+
+            {groundingSources.length > 0 && (
+              <div className="pt-2 border-t border-border text-[11px] text-muted-foreground">
+                <p className="font-semibold text-ink mb-1">
+                  Sources Google Search vérifiées ({groundingSources.length}) :
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {groundingSources.slice(0, 6).map((src, i) => (
+                    <a
+                      key={i}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-ivory-deep border border-border hover:text-coral"
+                    >
+                      <span className="truncate max-w-[180px]">{src.title}</span>
+                      <ExternalLink size={10} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Main Form Layout */}
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        {/* Left: Content & FAQ Editor */}
+        <div className="space-y-5 min-w-0">
+          <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-ink">Titre de l&apos;article (H1) *</label>
               <input
                 type="text"
                 required
@@ -203,8 +658,8 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
                   required
                   value={form.slug}
                   disabled={autoSlug}
-                  onChange={(e) => setForm({ ...form, slug: generateSlug(e.target.value) })}
-                  className="h-10 w-full bg-transparent text-xs font-mono font-semibold focus:outline-none"
+                  onChange={(e) => setForm({ ...form, slug: slugify(e.target.value) })}
+                  className="h-10 w-full bg-transparent text-xs font-mono font-semibold focus:outline-none border-0"
                 />
               </div>
             </div>
@@ -213,7 +668,7 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
               <label className="block text-xs font-semibold text-ink">Extrait résumé (Chapô)</label>
               <textarea
                 rows={2}
-                placeholder="Court résumé de 1 à 2 phrases affiché dans les cartes du blog et Google..."
+                placeholder="Court résumé de 1 à 2 phrases affiché dans les cartes du blog..."
                 value={form.excerpt}
                 onChange={(e) => setForm({ ...form, excerpt: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-border p-3 text-xs bg-background"
@@ -222,14 +677,16 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
           </div>
 
           {/* Content & Markdown Editor */}
-          <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
-            <div className="flex items-center justify-between border-b border-border bg-ivory-deep px-4 py-2">
+          <div className="rounded-2xl border border-border bg-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-ivory-deep px-4 py-2">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setEditorMode("edit")}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                    editorMode === "edit" ? "bg-card text-ink shadow-sm" : "text-muted-foreground hover:text-ink"
+                    editorMode === "edit"
+                      ? "bg-card text-ink border border-border"
+                      : "text-muted-foreground hover:text-ink"
                   }`}
                 >
                   <Edit3 size={13} />
@@ -239,52 +696,239 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
                   type="button"
                   onClick={() => setEditorMode("preview")}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                    editorMode === "preview" ? "bg-card text-ink shadow-sm" : "text-muted-foreground hover:text-ink"
+                    editorMode === "preview"
+                      ? "bg-card text-ink border border-border"
+                      : "text-muted-foreground hover:text-ink"
                   }`}
                 >
                   <Eye size={13} />
-                  Aperçu en direct
+                  Aperçu rendu
                 </button>
               </div>
 
-              <span className="text-xs text-muted-foreground">
-                Temps de lecture estimé : ~{estimatedReadingTime} min
+              <span className="text-[11px] text-muted-foreground">
+                {seoAudit.wordCount} mots • ~{seoAudit.readingTimeMin} min • {seoAudit.internalLinksCount} liens internes • {seoAudit.externalLinksCount} externes
               </span>
             </div>
 
             <div className="p-4">
               {editorMode === "edit" ? (
                 <textarea
-                  rows={16}
+                  rows={18}
                   required
-                  placeholder="Rédigez le contenu complet de votre article en Markdown (titres avec ###, listes, conseils)..."
+                  placeholder="Rédigez en Markdown : titres ## H2, ### H3, listes, tableaux GFM, liens [ancre](/catalogue) et sources externes [Source](https://...)"
                   value={form.content}
                   onChange={(e) => setForm({ ...form, content: e.target.value })}
-                  className="w-full font-mono text-sm leading-relaxed p-2 rounded-lg border border-border bg-background focus:ring-1 focus:ring-coral"
+                  className="w-full font-mono text-sm leading-relaxed p-3 rounded-lg border border-border bg-background focus:ring-1 focus:ring-coral"
                 />
               ) : (
-                <div className="prose prose-slate max-w-none min-h-[380px] p-2 bg-background rounded-lg border border-border">
-                  <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink font-sans">
-                    {form.content || "L'aperçu apparaîtra ici dès que vous saisirez du contenu."}
-                  </div>
+                <div className="min-h-[380px] p-4 bg-background rounded-lg border border-border">
+                  {form.content ? (
+                    <MarkdownRenderer content={form.content} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      L&apos;aperçu Markdown apparaîtra ici dès que vous saisirez du contenu.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
           </div>
+
+          {/* Structured FAQ Editor */}
+          <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HelpCircle size={17} className="text-coral" />
+                <div>
+                  <h3 className="text-sm font-bold text-ink">
+                    FAQ structurée (schema.org FAQPage)
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Affichée en bas d&apos;article et injectée en JSON-LD pour Google Search Console
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFaqItems((prev) => [...prev, { question: "", answer: "" }])}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border bg-ivory-deep hover:bg-secondary text-xs font-semibold text-ink"
+              >
+                <Plus size={13} /> Ajouter Q/R
+              </button>
+            </div>
+
+            {faqItems.length === 0 ? (
+              <p className="text-xs text-muted-foreground italic py-3">
+                Aucune question ajoutée. Utilisez le générateur Gemini IA ou cliquez sur &quot;Ajouter Q/R&quot;.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {faqItems.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-xl border border-border bg-background space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <input
+                        type="text"
+                        placeholder={`Question ${idx + 1}...`}
+                        value={item.question}
+                        onChange={(e) => {
+                          const next = [...faqItems];
+                          next[idx] = { ...next[idx], question: e.target.value };
+                          setFaqItems(next);
+                        }}
+                        className="h-9 flex-1 rounded-lg border border-border px-3 text-xs font-semibold bg-card"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFaqItems((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-2 rounded-lg text-destructive/70 hover:text-destructive hover:bg-destructive/10"
+                        title="Supprimer cette question"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      placeholder="Réponse claire et concise..."
+                      value={item.answer}
+                      onChange={(e) => {
+                        const next = [...faqItems];
+                        next[idx] = { ...next[idx], answer: e.target.value };
+                        setFaqItems(next);
+                      }}
+                      className="w-full rounded-lg border border-border p-2.5 text-xs bg-card"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Right: Sidebar & Settings */}
+        {/* Right: Sidebar (SEO Auditor, SERP, Image IA, GSC) */}
         <div className="space-y-4">
-          {/* Metadata Card */}
-          <div className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-ink">Paramètres de publication</h3>
+          {/* SEO Pro Score & Checklist */}
+          <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+                <Globe size={15} className="text-coral" />
+                Audit SEO Pro
+              </h3>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${scoreBadgeClass}`}
+              >
+                {seoAudit.score}/100 ({seoAudit.grade})
+              </span>
+            </div>
+
+            {/* SERP Preview */}
+            <div className="rounded-xl border border-border bg-white p-3 space-y-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Aperçu Google (SERP)
+              </p>
+              <p className="text-[11px] text-emerald-700 truncate">
+                {siteUrl}/blog/{form.slug || "votre-slug-seo"}
+              </p>
+              <p className="text-sm font-semibold text-blue-700 leading-snug line-clamp-1">
+                {previewTitle}
+              </p>
+              <p className="text-xs text-slate-600 leading-snug line-clamp-2">{previewDesc}</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink">Mot-clé principal</label>
+              <input
+                type="text"
+                placeholder="Ex: acheter followers maroc"
+                value={form.focusKeyword}
+                onChange={(e) => setForm({ ...form, focusKeyword: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-ink">Titre SEO</label>
+                <span className="text-[10px] text-muted-foreground">
+                  {form.seoTitle.length}/60
+                </span>
+              </div>
+              <input
+                type="text"
+                placeholder="Titre affiché dans Google (45–60 car.)"
+                value={form.seoTitle}
+                onChange={(e) => setForm({ ...form, seoTitle: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-ink">Méta-description</label>
+                <span className="text-[10px] text-muted-foreground">
+                  {form.seoDescription.length}/160
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                placeholder="Description pour Google (135–160 car.)"
+                value={form.seoDescription}
+                onChange={(e) => setForm({ ...form, seoDescription: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-border p-2.5 text-xs bg-background"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink">
+                Mots-clés secondaires (virgules)
+              </label>
+              <input
+                type="text"
+                placeholder="reels maroc, algorithme instagram..."
+                value={form.secondaryKeywords}
+                onChange={(e) => setForm({ ...form, secondaryKeywords: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
+              />
+            </div>
+
+            {/* Checklist */}
+            <div className="pt-2 border-t border-border space-y-1.5">
+              {seoAudit.checks.map((c) => (
+                <div key={c.id} className="flex items-start gap-2 text-[11px]">
+                  <span
+                    className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
+                      c.status === "pass"
+                        ? "bg-emerald-500"
+                        : c.status === "warn"
+                          ? "bg-amber-500"
+                          : "bg-red-500"
+                    }`}
+                  />
+                  <div>
+                    <span className="font-semibold text-ink">{c.label} : </span>
+                    <span className="text-muted-foreground">{c.detail}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Publication & Cover Image AI Card */}
+          <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+            <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+              <ImageIcon size={15} className="text-coral" />
+              Publication &amp; Photo IA
+            </h3>
 
             <div>
               <label className="block text-xs font-semibold text-ink">Catégorie</label>
               <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
-                className="mt-1 h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
               >
                 <option value="Guides">Guides</option>
                 <option value="Instagram">Instagram</option>
@@ -297,21 +941,21 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink">Image de couverture (URL)</label>
-              <div className="mt-1 flex items-center gap-2">
-                <input
-                  type="url"
-                  placeholder="https://images.unsplash.com/..."
-                  value={form.coverImage}
-                  onChange={(e) => setForm({ ...form, coverImage: e.target.value })}
-                  className="h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
-                />
-              </div>
+              <label className="block text-xs font-semibold text-ink">
+                URL de l&apos;image de couverture
+              </label>
+              <input
+                type="text"
+                placeholder="/blog-images/... ou https://..."
+                value={form.coverImage}
+                onChange={(e) => setForm({ ...form, coverImage: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background font-mono"
+              />
               {form.coverImage && (
-                <div className="mt-2 rounded-lg border border-border overflow-hidden h-32 relative bg-ivory-deep">
+                <div className="mt-2 rounded-lg border border-border overflow-hidden h-36 relative bg-ivory-deep">
                   <Image
                     src={form.coverImage}
-                    alt="Preview"
+                    alt={form.coverImageAlt || "Aperçu couverture"}
                     fill
                     className="object-cover"
                     unoptimized
@@ -321,46 +965,141 @@ export function BlogPostEditor({ initialData, isEdit }: { initialData?: BlogPost
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink">Tags (séparés par virgules)</label>
+              <label className="block text-xs font-semibold text-ink">
+                Texte alternatif (alt SEO)
+              </label>
+              <input
+                type="text"
+                placeholder="Description concise incluant le mot-clé"
+                value={form.coverImageAlt}
+                onChange={(e) => setForm({ ...form, coverImageAlt: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-border">
+              <label className="block text-xs font-semibold text-ink">
+                Prompt image IA (Nano Banana 16:9)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Laissez vide pour générer depuis le titre..."
+                value={imagePrompt}
+                onChange={(e) => setImagePrompt(e.target.value)}
+                className="w-full rounded-lg border border-border p-2.5 text-xs bg-background"
+              />
+              <button
+                type="button"
+                onClick={handleGenerateImage}
+                disabled={generatingImage || (!imagePrompt.trim() && !form.title.trim() && !aiTopic.trim())}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-coral/30 bg-coral-tint/50 hover:bg-coral-tint text-coral-dark text-xs font-semibold transition disabled:opacity-50"
+              >
+                {generatingImage ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    Génération photo IA...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} />
+                    {form.coverImage ? "Régénérer Photo IA" : "Générer Photo IA"}
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink">
+                Tags (séparés par virgules)
+              </label>
               <input
                 type="text"
                 placeholder="instagram, maroc, reels, ecommerce"
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
-                className="mt-1 h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
+                className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background"
               />
             </div>
           </div>
 
-          {/* SEO Card */}
-          <div className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
-              <Globe size={15} className="text-coral" />
-              Optimisation Référencement (SEO)
-            </h3>
+          {/* Google Search Console Card */}
+          {isEdit && initialData?.id && (
+            <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+                <SearchCheck size={15} className="text-info" />
+                Google Search Console
+              </h3>
 
-            <div>
-              <label className="block text-xs font-semibold text-ink">Titre SEO (seoTitle)</label>
-              <input
-                type="text"
-                placeholder="Titre affiché dans les résultats Google"
-                value={form.seoTitle}
-                onChange={(e) => setForm({ ...form, seoTitle: e.target.value })}
-                className="mt-1 h-10 w-full rounded-lg border border-border px-3 text-xs bg-background"
-              />
-            </div>
+              <div className="text-xs space-y-1 text-muted-foreground">
+                <p>
+                  Statut :{" "}
+                  <strong className="text-ink">
+                    {gscStatus || "Non encore soumis"}
+                  </strong>
+                </p>
+                {gscSubmittedAt && (
+                  <p>
+                    Sitemap soumis le{" "}
+                    {new Date(gscSubmittedAt).toLocaleString("fr-FR")}
+                  </p>
+                )}
+                {gscInspectedAt && (
+                  <p>
+                    Dernière inspection le{" "}
+                    {new Date(gscInspectedAt).toLocaleString("fr-FR")}
+                  </p>
+                )}
+                {gscDetails && (
+                  <p className="pt-1 text-[11px] text-ink bg-ivory-deep rounded-lg p-2 border border-border">
+                    {gscDetails}
+                  </p>
+                )}
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-ink">Description SEO (seoDescription)</label>
-              <textarea
-                rows={3}
-                placeholder="Courte description pour Google (150-160 car.)"
-                value={form.seoDescription}
-                onChange={(e) => setForm({ ...form, seoDescription: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-border p-3 text-xs bg-background"
-              />
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleGscAction("submit_sitemap")}
+                  disabled={gscBusy !== null || !form.isPublished}
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-border bg-ivory-deep hover:bg-secondary text-xs font-semibold text-ink disabled:opacity-50"
+                >
+                  {gscBusy === "submit_sitemap" ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  Soumettre Sitemap GSC
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleGscAction("inspect_url")}
+                  disabled={gscBusy !== null || !form.isPublished}
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-info/30 bg-info-tint/60 hover:bg-info-tint text-xs font-semibold text-info disabled:opacity-50"
+                >
+                  {gscBusy === "inspect_url" ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <SearchCheck size={13} />
+                  )}
+                  Inspecter l&apos;indexation URL
+                </button>
+
+                {form.isPublished && form.slug && (
+                  <a
+                    href={`https://search.google.com/search-console?resource_id=${encodeURIComponent(
+                      aiStatus?.gscSiteUrl || `${siteUrl}/`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground hover:text-coral pt-1"
+                  >
+                    Ouvrir Search Console <ExternalLink size={11} />
+                  </a>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </form>
