@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { prisma } from "./db";
 import { slugify } from "./blog-seo";
 
 export const BLOG_IMAGES_DIR = path.join(process.cwd(), "data", "blog-images");
@@ -32,8 +33,6 @@ export async function saveGeneratedBlogImage(
   mimeType: string,
   slug: string
 ): Promise<SavedBlogImage> {
-  await mkdir(BLOG_IMAGES_DIR, { recursive: true });
-
   const normalizedMime = (mimeType || "image/jpeg").toLowerCase().split(";")[0].trim();
   const ext = MIME_TO_EXT[normalizedMime] || "jpg";
   const resolvedMime = EXT_TO_MIME[ext] || "image/jpeg";
@@ -49,8 +48,32 @@ export async function saveGeneratedBlogImage(
     throw new Error("Les données de l'image générée sont vides.");
   }
 
-  const targetPath = path.join(BLOG_IMAGES_DIR, filename);
-  await writeFile(targetPath, buffer);
+  let savedToDb = false;
+  try {
+    await prisma.blogImage.upsert({
+      where: { filename },
+      update: { mimeType: resolvedMime, data: new Uint8Array(buffer) },
+      create: { filename, mimeType: resolvedMime, data: new Uint8Array(buffer) },
+    });
+    savedToDb = true;
+  } catch (dbErr) {
+    console.warn("[BLOG_IMAGE_DB_SAVE_FALLBACK]", (dbErr as Error)?.message || dbErr);
+  }
+
+  let savedToDisk = false;
+  try {
+    await mkdir(BLOG_IMAGES_DIR, { recursive: true });
+    await writeFile(path.join(BLOG_IMAGES_DIR, filename), buffer);
+    savedToDisk = true;
+  } catch (fsErr) {
+    if (!savedToDb) {
+      console.error("[BLOG_IMAGE_DISK_SAVE_ERROR]", (fsErr as Error)?.message || fsErr);
+    }
+  }
+
+  if (!savedToDb && !savedToDisk) {
+    throw new Error("Impossible d'enregistrer l'image générée (base de données et disque indisponibles).");
+  }
 
   return {
     filename,
@@ -65,6 +88,21 @@ export async function readBlogImage(
 ): Promise<{ bytes: Buffer; contentType: string } | null> {
   if (!filename || !BLOG_IMAGE_FILENAME_REGEX.test(filename)) {
     return null;
+  }
+
+  try {
+    const record = await prisma.blogImage.findUnique({
+      where: { filename },
+      select: { data: true, mimeType: true },
+    });
+    if (record && record.data) {
+      return {
+        bytes: Buffer.from(record.data),
+        contentType: record.mimeType || "image/jpeg",
+      };
+    }
+  } catch {
+    // Fallback to disk (e.g. local dev before migration)
   }
 
   const resolvedPath = path.resolve(BLOG_IMAGES_DIR, filename);

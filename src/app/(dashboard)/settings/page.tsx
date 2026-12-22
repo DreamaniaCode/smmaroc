@@ -27,7 +27,7 @@ export default function SettingsPage() {
   const [geminiImageModel, setGeminiImageModel] = useState("gemini-nano-banana-2.1");
 
   // Google Search Console settings
-  const [gscSiteUrl, setGscSiteUrl] = useState("https://smmaroc.site/");
+  const [gscSiteUrl, setGscSiteUrl] = useState("https://www.smmaroc.site/");
   const [gscCredentials, setGscCredentials] = useState("");
 
   const [loading, setLoading] = useState(true);
@@ -206,9 +206,10 @@ export default function SettingsPage() {
                     onChange={(e) => setGeminiTextModel(e.target.value)}
                     className="w-full px-4 py-2.5 rounded-xl bg-ivory-deep border border-border text-ink text-xs font-medium"
                   >
-                    <option value="gemini-4-hydrogen">gemini-4-hydrogen (Rapide &amp; recommandé)</option>
-                    <option value="gemini-4-neon">gemini-4-neon (Qualité éditoriale maximale)</option>
-                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Ultra rapide &amp; haute disponibilité)</option>
+                    <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommandé — Gratuit &amp; Payant)</option>
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Ultra rapide — Gratuit &amp; Payant)</option>
+                    <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Léger &amp; haute disponibilité — Gratuit &amp; Payant)</option>
+                    <option value="gemini-4-neon">gemini-4-neon (Qualité maximale — Compte facturé uniquement)</option>
                   </select>
                 </div>
 
@@ -225,6 +226,9 @@ export default function SettingsPage() {
                     <option value="gemini-nano-banana-3">gemini-nano-banana-3 (Premium — compte facturé)</option>
                     <option value="gemini-3.1-flash-lite-image">gemini-3.1-flash-lite-image (Ultra rapide)</option>
                   </select>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">
+                    Les modèles image Nano Banana nécessitent la facturation activée sur Google AI Studio (aistudio.google.com/spend). Sans facturation, l&apos;article texte se génère tout de même et vous pouvez coller une URL d&apos;image.
+                  </p>
                 </div>
               </div>
             </div>
@@ -312,11 +316,11 @@ export default function SettingsPage() {
                   type="text"
                   value={gscSiteUrl}
                   onChange={(e) => setGscSiteUrl(e.target.value)}
-                  placeholder="https://smmaroc.site/ ou sc-domain:smmaroc.site"
+                  placeholder="https://www.smmaroc.site/ ou sc-domain:smmaroc.site"
                   className="w-full px-4 py-2.5 rounded-xl bg-ivory-deep border border-border text-ink focus:outline-none focus:ring-2 focus:ring-coral text-xs font-mono"
                 />
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Doit correspondre exactement à la propriété vérifiée : <code>https://smmaroc.site/</code> (préfixe d&apos;URL avec slash final) ou <code>sc-domain:smmaroc.site</code> (propriété domaine).
+                  Doit correspondre exactement à la propriété vérifiée : <code>https://www.smmaroc.site/</code> (préfixe d&apos;URL avec slash final) ou <code>sc-domain:smmaroc.site</code> (propriété domaine).
                 </p>
               </div>
 

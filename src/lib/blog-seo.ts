@@ -38,7 +38,7 @@ export interface SeoAuditResult {
 }
 
 export function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || "https://smmaroc.site").replace(/\/$/, "");
+  return (process.env.NEXT_PUBLIC_APP_URL || "https://www.smmaroc.site").replace(/\/$/, "");
 }
 
 export function slugify(text: string): string {

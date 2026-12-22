@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smmaroc.site";
+const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://www.smmaroc.site";
 
 export const viewport: Viewport = {
   themeColor: "#06080F",

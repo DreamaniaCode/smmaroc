@@ -13,8 +13,14 @@ import { saveGeneratedBlogImage } from "./blog-images";
 
 export const VALID_TEXT_MODELS = [
   "gemini-4-hydrogen",
-  "gemini-4-neon",
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-4-neon",
+] as const;
+export const FREE_TIER_TEXT_FALLBACKS = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
 ] as const;
 export const VALID_IMAGE_MODELS = [
   "gemini-nano-banana-2.1",
@@ -44,13 +50,22 @@ function isAuthError(err: any): boolean {
   );
 }
 
-function isTransientGeminiError(err: any): boolean {
+function isQuotaError(err: any): boolean {
   const status = getErrorStatus(err);
-  if (status && [429, 500, 503, 504].includes(status)) return true;
   const msg = String(err?.message || "");
-  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|temporarily|try again later/i.test(
-    msg
-  );
+  if (status === 429) return true;
+  return /429|RESOURCE_EXHAUSTED|exceeded your current quota|quota|billing/i.test(msg);
+}
+
+function isHighDemandError(err: any): boolean {
+  const status = getErrorStatus(err);
+  if (status && [500, 503, 504].includes(status)) return true;
+  const msg = String(err?.message || "");
+  return /503|UNAVAILABLE|high demand|overloaded|temporarily|try again later/i.test(msg);
+}
+
+function isTransientGeminiError(err: any): boolean {
+  return isQuotaError(err) || isHighDemandError(err);
 }
 
 function dedupeModels(primary: string, fallbacks: readonly string[]): string[] {
@@ -83,16 +98,19 @@ async function runWithRetryAndFallback<T>(
           throw err;
         }
 
-        const transient = isTransientGeminiError(err);
-        if (transient && attempt === 0) {
+        const highDemand = isHighDemandError(err);
+        const quota = isQuotaError(err);
+
+        // Retry same model once only for temporary 503/500/504 spikes (not 429 quota limits)
+        if (highDemand && attempt === 0) {
           console.warn(
-            `[GEMINI_RETRY] Transient error on ${model} (${err?.message}). Retrying in ${retryDelayMs}ms...`
+            `[GEMINI_RETRY] High demand on ${model} (${err?.message}). Retrying in ${retryDelayMs}ms...`
           );
           await sleep(retryDelayMs);
           continue;
         }
 
-        if (transient || allowNonTransientFallback) {
+        if (highDemand || quota || allowNonTransientFallback) {
           if (i < models.length - 1) {
             console.warn(
               `[GEMINI_FALLBACK] ${model} failed (${err?.message}). Falling back to ${models[i + 1]}...`
@@ -576,7 +594,7 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
 
   const ai = createGenAIClient(apiKey, 180_000);
   let usedGrounding = true;
-  const textModels = dedupeModels(textModel, VALID_TEXT_MODELS);
+  const textModels = dedupeModels(textModel, FREE_TIER_TEXT_FALLBACKS);
 
   const { value: interaction, modelUsed: textModelUsed } = await runWithRetryAndFallback(
     textModels,
@@ -715,9 +733,14 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
       coverImage = imgResult.coverImage;
       imageModelUsed = imgResult.modelUsed;
     } catch (imgErr: any) {
-      imageWarning =
-        imgErr?.message ||
-        "L'article a été généré, mais la photo de couverture IA n'a pas pu être créée. Vous pouvez la régénérer manuellement.";
+      if (isQuotaError(imgErr)) {
+        imageWarning =
+          "L'article SEO a bien été généré, mais la génération d'image Nano Banana nécessite l'activation de la facturation (Paid Tier) sur Google AI Studio (https://aistudio.google.com/spend). Vous pouvez aussi coller une URL d'image manuellement.";
+      } else {
+        imageWarning =
+          imgErr?.message ||
+          "L'article a été généré, mais la photo de couverture IA n'a pas pu être créée. Vous pouvez la régénérer manuellement.";
+      }
       console.warn("[GEMINI_IMAGE_WARNING]", imageWarning);
     }
   }
@@ -777,7 +800,7 @@ export async function testGeminiConnection(): Promise<{
     };
   }
 
-  const models = dedupeModels(textModel, VALID_TEXT_MODELS);
+  const models = dedupeModels(textModel, FREE_TIER_TEXT_FALLBACKS);
 
   try {
     const ai = createGenAIClient(apiKey, 25_000);
@@ -795,7 +818,7 @@ export async function testGeminiConnection(): Promise<{
       return {
         ok: true,
         model: modelUsed,
-        message: `Clé API valide ! ${textModel} est temporairement saturé (503), bascule automatique réussie sur ${modelUsed}. La génération d'articles basculera automatiquement en cas de pic de demande.`,
+        message: `Clé API valide ! ${textModel} est indisponible ou limité sur votre forfait, bascule automatique réussie sur ${modelUsed}. La génération d'articles utilisera automatiquement ${modelUsed}.`,
       };
     }
 
@@ -805,7 +828,16 @@ export async function testGeminiConnection(): Promise<{
       message: `Connexion Gemini API réussie (${modelUsed}) — réponse : "${text.slice(0, 40)}"`,
     };
   } catch (err: any) {
-    if (isTransientGeminiError(err)) {
+    if (isQuotaError(err)) {
+      return {
+        ok: false,
+        model: textModel,
+        message:
+          "Quota Gemini dépassé (429) sur tous les modèles gratuits essayés (gemini-4-hydrogen, gemini-3.5-flash-lite, gemini-3.1-flash-lite). Vérifiez vos limites sur https://aistudio.google.com/rate-limit ou activez la facturation sur https://aistudio.google.com/spend (obligatoire pour gemini-4-neon et les images Nano Banana).",
+      };
+    }
+
+    if (isHighDemandError(err)) {
       return {
         ok: false,
         model: textModel,

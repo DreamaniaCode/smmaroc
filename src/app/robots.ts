@@ -18,7 +18,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   }
 
   if (!baseUrl) {
-    baseUrl = "https://smmaroc.site";
+    baseUrl = "https://www.smmaroc.site";
   }
 
   baseUrl = baseUrl.replace(/\/$/, "");
