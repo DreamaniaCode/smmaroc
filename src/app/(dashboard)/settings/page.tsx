@@ -208,6 +208,7 @@ export default function SettingsPage() {
                   >
                     <option value="gemini-4-hydrogen">gemini-4-hydrogen (Rapide &amp; recommandé)</option>
                     <option value="gemini-4-neon">gemini-4-neon (Qualité éditoriale maximale)</option>
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Ultra rapide &amp; haute disponibilité)</option>
                   </select>
                 </div>
 

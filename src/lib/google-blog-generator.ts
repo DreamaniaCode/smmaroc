@@ -11,7 +11,11 @@ import {
 } from "./blog-seo";
 import { saveGeneratedBlogImage } from "./blog-images";
 
-export const VALID_TEXT_MODELS = ["gemini-4-hydrogen", "gemini-4-neon"] as const;
+export const VALID_TEXT_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-3.5-flash-lite",
+] as const;
 export const VALID_IMAGE_MODELS = [
   "gemini-nano-banana-2.1",
   "gemini-nano-banana-3",
@@ -20,6 +24,90 @@ export const VALID_IMAGE_MODELS = [
 
 export const DEFAULT_TEXT_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getErrorStatus(err: any): number | undefined {
+  const raw = err?.status ?? err?.code ?? err?.response?.status;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function isAuthError(err: any): boolean {
+  const status = getErrorStatus(err);
+  const msg = String(err?.message || "");
+  return (
+    (status === 401 || status === 403 || /API_KEY_INVALID|unauthenticated/i.test(msg)) &&
+    /API key|API_KEY_INVALID|unauthenticated|invalid key/i.test(msg)
+  );
+}
+
+function isTransientGeminiError(err: any): boolean {
+  const status = getErrorStatus(err);
+  if (status && [429, 500, 503, 504].includes(status)) return true;
+  const msg = String(err?.message || "");
+  return /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|temporarily|try again later/i.test(
+    msg
+  );
+}
+
+function dedupeModels(primary: string, fallbacks: readonly string[]): string[] {
+  return Array.from(new Set([primary, ...fallbacks].filter(Boolean)));
+}
+
+async function runWithRetryAndFallback<T>(
+  models: string[],
+  task: (model: string) => Promise<T>,
+  options?: { allowNonTransientFallback?: boolean; retryDelayMs?: number }
+): Promise<{ value: T; modelUsed: string; hadTransientFallback: boolean }> {
+  const retryDelayMs = options?.retryDelayMs ?? 1500;
+  const allowNonTransientFallback = Boolean(options?.allowNonTransientFallback);
+  let lastError: any;
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const value = await task(model);
+        return {
+          value,
+          modelUsed: model,
+          hadTransientFallback: i > 0,
+        };
+      } catch (err: any) {
+        lastError = err;
+
+        if (isAuthError(err)) {
+          throw err;
+        }
+
+        const transient = isTransientGeminiError(err);
+        if (transient && attempt === 0) {
+          console.warn(
+            `[GEMINI_RETRY] Transient error on ${model} (${err?.message}). Retrying in ${retryDelayMs}ms...`
+          );
+          await sleep(retryDelayMs);
+          continue;
+        }
+
+        if (transient || allowNonTransientFallback) {
+          if (i < models.length - 1) {
+            console.warn(
+              `[GEMINI_FALLBACK] ${model} failed (${err?.message}). Falling back to ${models[i + 1]}...`
+            );
+          }
+          break;
+        }
+
+        throw err;
+      }
+    }
+  }
+
+  throw lastError || new Error("Tous les modèles Gemini ont échoué.");
+}
 
 export const BLOG_CATEGORIES = [
   "Guides",
@@ -372,43 +460,43 @@ export async function generateBlogCoverImage(params: {
 
   const ai = createGenAIClient(apiKey, 240_000);
 
-  const attemptGenerate = async (model: string) => {
-    const interaction = await ai.interactions.create({
-      model,
-      input: refinedPrompt,
-      response_modalities: ["image"],
-      response_format: {
-        type: "image",
-        mime_type: "image/jpeg",
-        aspect_ratio: "16:9",
-        image_size: "1K",
-      },
-    });
+  const imageModels = dedupeModels(requestedModel, [
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-lite-image",
+    "gemini-nano-banana-3",
+  ]);
 
-    const imageBlock = extractImageFromInteraction(interaction);
-    if (!imageBlock) {
-      throw new Error(`Le modèle ${model} n'a retourné aucune image.`);
-    }
+  const { value } = await runWithRetryAndFallback(
+    imageModels,
+    async (model) => {
+      const interaction = await ai.interactions.create({
+        model,
+        input: refinedPrompt,
+        response_modalities: ["image"],
+        response_format: {
+          type: "image",
+          mime_type: "image/jpeg",
+          aspect_ratio: "16:9",
+          image_size: "1K",
+        },
+      });
 
-    const saved = await saveGeneratedBlogImage(imageBlock.data, imageBlock.mimeType, params.slug);
-    return {
-      coverImage: saved.publicPath,
-      filename: saved.filename,
-      modelUsed: model,
-    };
-  };
+      const imageBlock = extractImageFromInteraction(interaction);
+      if (!imageBlock) {
+        throw new Error(`Le modèle ${model} n'a retourné aucune image.`);
+      }
 
-  try {
-    return await attemptGenerate(requestedModel);
-  } catch (err: any) {
-    if (requestedModel !== "gemini-nano-banana-2.1") {
-      console.warn(
-        `[GEMINI_IMAGE_FALLBACK] ${requestedModel} failed (${err?.message}). Retrying with gemini-nano-banana-2.1.`
-      );
-      return await attemptGenerate("gemini-nano-banana-2.1");
-    }
-    throw err;
-  }
+      const saved = await saveGeneratedBlogImage(imageBlock.data, imageBlock.mimeType, params.slug);
+      return {
+        coverImage: saved.publicPath,
+        filename: saved.filename,
+        modelUsed: model,
+      };
+    },
+    { allowNonTransientFallback: true }
+  );
+
+  return value;
 }
 
 export async function generateSeoBlogPost(params: GenerateSeoBlogParams): Promise<GenerateSeoBlogResult> {
@@ -488,36 +576,45 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
 
   const ai = createGenAIClient(apiKey, 180_000);
   let usedGrounding = true;
-  let interaction: any;
+  const textModels = dedupeModels(textModel, VALID_TEXT_MODELS);
 
-  try {
-    interaction = await ai.interactions.create({
-      model: textModel,
-      system_instruction: systemInstruction,
-      input: userPrompt,
-      tools: [{ type: "google_search" }],
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: BLOG_SEO_JSON_SCHEMA,
-      },
-    });
-  } catch (err: any) {
-    console.warn(
-      `[GEMINI_GROUNDING_FALLBACK] Grounded structured generation failed (${err?.message}). Retrying without google_search tool.`
-    );
-    usedGrounding = false;
-    interaction = await ai.interactions.create({
-      model: textModel,
-      system_instruction: systemInstruction,
-      input: userPrompt,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: BLOG_SEO_JSON_SCHEMA,
-      },
-    });
-  }
+  const { value: interaction, modelUsed: textModelUsed } = await runWithRetryAndFallback(
+    textModels,
+    async (model) => {
+      try {
+        usedGrounding = true;
+        return await ai.interactions.create({
+          model,
+          system_instruction: systemInstruction,
+          input: userPrompt,
+          tools: [{ type: "google_search" }],
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: BLOG_SEO_JSON_SCHEMA,
+          },
+        });
+      } catch (err: any) {
+        if (isAuthError(err) || isTransientGeminiError(err)) {
+          throw err;
+        }
+        console.warn(
+          `[GEMINI_GROUNDING_FALLBACK] Grounded structured generation failed on ${model} (${err?.message}). Retrying without google_search tool.`
+        );
+        usedGrounding = false;
+        return await ai.interactions.create({
+          model,
+          system_instruction: systemInstruction,
+          input: userPrompt,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: BLOG_SEO_JSON_SCHEMA,
+          },
+        });
+      }
+    }
+  );
 
   const rawText = interaction?.output_text;
   if (!rawText || typeof rawText !== "string") {
@@ -661,7 +758,7 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
     seoAudit,
     groundingSources,
     usedGrounding,
-    textModelUsed: textModel,
+    textModelUsed,
     imageWarning,
   };
 }
@@ -680,20 +777,43 @@ export async function testGeminiConnection(): Promise<{
     };
   }
 
+  const models = dedupeModels(textModel, VALID_TEXT_MODELS);
+
   try {
-    const ai = createGenAIClient(apiKey, 30_000);
-    const interaction = await ai.interactions.create({
-      model: textModel,
-      input: "Réponds uniquement par: OK",
-    });
+    const ai = createGenAIClient(apiKey, 25_000);
+    const { value: interaction, modelUsed, hadTransientFallback } = await runWithRetryAndFallback(
+      models,
+      (model) =>
+        ai.interactions.create({
+          model,
+          input: "Réponds uniquement par: OK",
+        })
+    );
 
     const text = interaction?.output_text?.trim() || "";
+    if (hadTransientFallback) {
+      return {
+        ok: true,
+        model: modelUsed,
+        message: `Clé API valide ! ${textModel} est temporairement saturé (503), bascule automatique réussie sur ${modelUsed}. La génération d'articles basculera automatiquement en cas de pic de demande.`,
+      };
+    }
+
     return {
       ok: true,
-      model: textModel,
-      message: `Connexion Gemini API réussie (${textModel}) — réponse : "${text.slice(0, 40)}"`,
+      model: modelUsed,
+      message: `Connexion Gemini API réussie (${modelUsed}) — réponse : "${text.slice(0, 40)}"`,
     };
   } catch (err: any) {
+    if (isTransientGeminiError(err)) {
+      return {
+        ok: false,
+        model: textModel,
+        message:
+          "Votre clé API est bien acceptée, mais les serveurs Google Gemini subissent un pic de demande temporaire (503). Réessayez dans 1 à 2 minutes.",
+      };
+    }
+
     return {
       ok: false,
       model: textModel,
