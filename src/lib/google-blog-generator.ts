@@ -4,6 +4,7 @@ import {
   analyzeBlogSeo,
   BlogFaqItem,
   BlogLinkItem,
+  computeWordCount,
   extractLinksFromMarkdown,
   getSiteUrl,
   SeoAuditResult,
@@ -30,6 +31,139 @@ export const VALID_IMAGE_MODELS = [
 
 export const DEFAULT_TEXT_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1";
+
+const VERIFIED_EXTERNAL_SOURCES_BY_CATEGORY: Record<string, BlogLinkItem[]> = {
+  Instagram: [
+    {
+      anchor: "Centre d'aide officiel Instagram",
+      url: "https://help.instagram.com/",
+      source: "help.instagram.com",
+    },
+    {
+      anchor: "Instagram for Business",
+      url: "https://business.instagram.com/",
+      source: "business.instagram.com",
+    },
+    {
+      anchor: "DataReportal — Statistiques digitales au Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+  ],
+  TikTok: [
+    {
+      anchor: "Centre d'aide officiel TikTok",
+      url: "https://support.tiktok.com/",
+      source: "support.tiktok.com",
+    },
+    {
+      anchor: "TikTok for Business",
+      url: "https://www.tiktok.com/business/",
+      source: "tiktok.com",
+    },
+    {
+      anchor: "DataReportal — Tendances social media Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+  ],
+  YouTube: [
+    {
+      anchor: "Centre d'aide YouTube & monétisation",
+      url: "https://support.google.com/youtube/",
+      source: "support.google.com",
+    },
+    {
+      anchor: "Portail YouTube Creators",
+      url: "https://www.youtube.com/creators/",
+      source: "youtube.com",
+    },
+    {
+      anchor: "Documentation Google Search Central",
+      url: "https://developers.google.com/search/docs",
+      source: "developers.google.com",
+    },
+  ],
+  Facebook: [
+    {
+      anchor: "Centre d'aide Meta Business",
+      url: "https://www.facebook.com/business/help",
+      source: "facebook.com",
+    },
+    {
+      anchor: "DataReportal — Chiffres réseaux sociaux Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+    {
+      anchor: "Office des Changes du Maroc — Dotation e-commerce",
+      url: "https://www.oc.gov.ma/",
+      source: "oc.gov.ma",
+    },
+  ],
+  "E-commerce": [
+    {
+      anchor: "Office des Changes du Maroc — Dotation e-commerce",
+      url: "https://www.oc.gov.ma/",
+      source: "oc.gov.ma",
+    },
+    {
+      anchor: "Centre d'aide Meta Business",
+      url: "https://www.facebook.com/business/help",
+      source: "facebook.com",
+    },
+    {
+      anchor: "DataReportal — E-commerce & digital au Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+  ],
+  Stratégie: [
+    {
+      anchor: "Documentation Google Search Central",
+      url: "https://developers.google.com/search/docs",
+      source: "developers.google.com",
+    },
+    {
+      anchor: "DataReportal — Statistiques digitales au Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+    {
+      anchor: "Office des Changes du Maroc — Réglementation e-commerce",
+      url: "https://www.oc.gov.ma/",
+      source: "oc.gov.ma",
+    },
+  ],
+  Guides: [
+    {
+      anchor: "Documentation Google Search Central",
+      url: "https://developers.google.com/search/docs",
+      source: "developers.google.com",
+    },
+    {
+      anchor: "DataReportal — Statistiques digitales au Maroc",
+      url: "https://datareportal.com/",
+      source: "datareportal.com",
+    },
+    {
+      anchor: "Office des Changes du Maroc — Réglementation e-commerce",
+      url: "https://www.oc.gov.ma/",
+      source: "oc.gov.ma",
+    },
+  ],
+};
+
+function sanitizeInternalLinks(markdown: string, validPaths: Set<string>): string {
+  return markdown.replace(
+    /(?<!!)\[([^\]]+)\]\((\/[^)\s]*)\)/g,
+    (full, anchor: string, linkPath: string) => {
+      const cleanPath = linkPath.split("#")[0].split("?")[0].replace(/\/$/, "") || "/";
+      if (validPaths.has(cleanPath)) return full;
+      return `[${anchor}](/catalogue)`;
+    }
+  );
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -548,21 +682,23 @@ export async function generateSeoBlogPost(params: GenerateSeoBlogParams): Promis
     .filter(Boolean)
     .join(", ");
 
+  const effectiveTargetWords = Math.max(1450, targetWords);
+
   const systemInstruction = `Tu es un consultant SEO senior et rédacteur web expert en marketing digital et réseaux sociaux pour SMMaroc (${siteUrl}), plateforme leader de croissance social media au Maroc avec tarifs en Dirhams marocains (MAD).
 
 TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Console) :
 1. Rédige en français impeccable, fluide, concret et adapté au contexte marocain (e-commerce au Maroc, créateurs, agences, Dirham MAD, WhatsApp Business, paiements locaux le cas échéant — sans inventer de fausses statistiques).
-2. Respecte scrupuleusement le mot-clé principal : présent dans seoTitle, seoDescription, slug, introduction (100 premiers mots), au moins un H2, corps du texte (densité naturelle 0,8% à 2,0%), et coverImageAlt.
-3. Structure Markdown riche :
+2. Respecte scrupuleusement le mot-clé principal : présent dans seoTitle, seoDescription, slug, introduction (60 premiers mots), au moins un H2, corps du texte (densité naturelle 0,8% à 2,0%), et coverImageAlt.
+3. Structure Markdown riche et LONGUE (STRICTEMENT au moins ${effectiveTargetWords} mots dans contentMarkdown) :
    - AUCUN titre "# H1" dans contentMarkdown (le titre principal est rendu par la page).
-   - Introduction accrocheuse (2 à 3 paragraphes courts).
-   - Au moins 5 sections "## H2" pertinentes + sous-sections "### H3".
-   - Listes à puces, étapes numérotées, conseils pratiques en blockquote (> **Conseil d'expert :** ...), et au moins un tableau comparatif Markdown GFM quand c'est utile.
-   - Conclusion actionnable avec un appel à l'action naturel vers SMMaroc.
-4. Maillage interne STRICTEMENT VÉRIFIÉ :
-   - Insère 3 à 5 liens internes Markdown [ancre naturelle](/chemin) UNIQUEMENT choisis parmi la liste officielle fournie ci-dessous. N'invente JAMAIS de nouvelle URL interne.
-5. Liens externes d'autorité :
-   - Insère 2 à 4 liens externes Markdown [ancre descriptive](https://url-officielle) vers des sources officielles fiables et pérennes adaptées au sujet (ex : https://help.instagram.com/, https://business.instagram.com/, https://support.tiktok.com/, https://www.tiktok.com/business/, https://support.google.com/youtube/, https://developers.google.com/search/docs, https://www.facebook.com/business/help, https://datareportal.com/). N'invente JAMAIS d'URL profonde susceptible d'être en erreur 404 : si tu n'as pas de recherche Google en direct, privilégie les pages d'accueil ou centres d'aide officiels ci-dessus.
+   - Introduction accrocheuse (150 à 200 mots).
+   - 6 à 7 sections "## H2" approfondies (220 à 300 mots chacune) avec sous-sections "### H3".
+   - Exemples chiffrés réalistes en Dirhams (MAD), erreurs courantes à éviter, plan d'action étape par étape, conseils en blockquote (> **Conseil d'expert :** ...), et au moins un tableau comparatif Markdown GFM détaillé.
+   - Conclusion détaillée (120 à 150 mots) avec un appel à l'action naturel vers SMMaroc.
+4. Maillage interne STRICTEMENT VÉRIFIÉ (OBLIGATOIRE dans contentMarkdown) :
+   - Insère 3 à 5 liens internes Markdown [ancre naturelle](/chemin) DIRECTEMENT dans les paragraphes de contentMarkdown (pas seulement dans le tableau JSON internalLinks), UNIQUEMENT choisis parmi la liste officielle fournie ci-dessous. N'invente JAMAIS de nouvelle URL interne.
+5. Liens externes d'autorité (OBLIGATOIRES dans contentMarkdown) :
+   - Insère 3 à 4 liens externes Markdown [ancre descriptive](https://url-officielle) DIRECTEMENT dans les paragraphes de contentMarkdown (pas seulement dans le tableau JSON externalLinks), vers des sources officielles fiables et pérennes adaptées au sujet (ex : https://help.instagram.com/, https://business.instagram.com/, https://support.tiktok.com/, https://www.tiktok.com/business/, https://support.google.com/youtube/, https://www.youtube.com/creators/, https://developers.google.com/search/docs, https://www.facebook.com/business/help, https://datareportal.com/, https://www.oc.gov.ma/, https://telegram.org/faq). N'invente JAMAIS d'URL profonde susceptible d'être en erreur 404.
 6. FAQ structurée (schema FAQPage) :
    - Fournis 4 à 6 questions fréquentes alignées sur l'intention de recherche Google ("People Also Ask"), avec des réponses claires et autonomes (2 à 4 phrases chacune). Ne duplique pas un bloc FAQ brut à la fin du Markdown car la FAQ structurée est affichée automatiquement dans une section dédiée.
 7. Image de couverture :
@@ -577,7 +713,8 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
     params.category?.trim()
       ? `Catégorie imposée : ${params.category.trim()}`
       : `Catégorie : choisis la plus adaptée parmi ${BLOG_CATEGORIES.join(", ")}.`,
-    `Longueur cible de contentMarkdown : environ ${targetWords} mots (minimum ${Math.round(targetWords * 0.85)} mots).`,
+    `Longueur cible OBLIGATOIRE de contentMarkdown : ${effectiveTargetWords} à ${effectiveTargetWords + 400} mots (ne descends JAMAIS sous 1 400 mots).`,
+    `IMPORTANT : Intègre au moins 3 liens internes et 3 liens externes officiels [ancre](url) DIRECTEMENT dans le texte de contentMarkdown.`,
     `Ton rédactionnel : ${tone}.`,
     `Date actuelle : ${new Date().toISOString().slice(0, 10)}.`,
     serviceCategoriesList
@@ -683,17 +820,124 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
     ? parsed.tags.map((t: any) => String(t).replace(/^#/, "").trim()).filter(Boolean)
     : [];
 
-  let contentMarkdown = sanitizeBodyH1(String(parsed.contentMarkdown || "").trim());
-
-  // Rewrite any hallucinated internal links outside the verified list to /catalogue
-  contentMarkdown = contentMarkdown.replace(
-    /(?<!!)\[([^\]]+)\]\((\/[^)\s]*)\)/g,
-    (full, anchor: string, linkPath: string) => {
-      const cleanPath = linkPath.split("#")[0].split("?")[0].replace(/\/$/, "") || "/";
-      if (validPaths.has(cleanPath)) return full;
-      return `[${anchor}](/catalogue)`;
-    }
+  let contentMarkdown = sanitizeInternalLinks(
+    sanitizeBodyH1(String(parsed.contentMarkdown || "").trim()),
+    validPaths
   );
+
+  // Automatic 1-pass depth expansion if initial JSON generation fell below 1,250 words
+  const initialWords = computeWordCount(contentMarkdown);
+  if (initialWords > 200 && initialWords < 1250) {
+    try {
+      console.info(
+        `[GEMINI_EXPAND] Article has ${initialWords} words (< 1250). Running automatic depth expansion on ${textModelUsed}...`
+      );
+      const expandInteraction = await ai.interactions.create({
+        model: textModelUsed,
+        input: [
+          `Voici un article de blog SEO en Markdown qui fait actuellement ${initialWords} mots (trop court pour le SEO).`,
+          `Enrichis et approfondis cet article pour atteindre entre 1 500 et 1 800 mots en français naturel adapté au marché marocain :`,
+          `- Conserve TOUS les titres ## H2 et ### H3 existants, ainsi que TOUS les liens internes et externes Markdown déjà présents.`,
+          `- Ajoute des explications concrètes, des exemples chiffrés en Dirhams (MAD), une section "Erreurs fréquentes à éviter" et un tableau comparatif Markdown GFM détaillé si absent.`,
+          `- N'ajoute AUCUN titre "# H1", AUCUNE section FAQ en fin de texte, et aucun commentaire meta.`,
+          `- Mot-clé principal à garder naturellement présent : ${focusKeyword || title}.`,
+          `- Réponds UNIQUEMENT avec le texte Markdown complet enrichi.`,
+          "",
+          contentMarkdown,
+        ].join("\n"),
+      });
+
+      const expandedRaw = expandInteraction?.output_text;
+      if (typeof expandedRaw === "string" && expandedRaw.trim().length > 0) {
+        const cleanedExpanded = sanitizeInternalLinks(
+          sanitizeBodyH1(expandedRaw.trim().replace(/^```(?:markdown|md)?\s*/i, "").replace(/```\s*$/, "").trim()),
+          validPaths
+        );
+        if (computeWordCount(cleanedExpanded) > initialWords + 100) {
+          contentMarkdown = cleanedExpanded;
+        }
+      }
+    } catch (expandErr: any) {
+      console.warn("[GEMINI_EXPAND_WARN]", expandErr?.message || expandErr);
+    }
+  }
+
+  // Ensure authoritative external links are actually present inside contentMarkdown
+  let extracted = extractLinksFromMarkdown(contentMarkdown, siteUrl);
+  if (extracted.external.length < 2) {
+    const existingUrls = new Set(extracted.external.map((l) => l.url.replace(/\/$/, "").toLowerCase()));
+    const candidates: BlogLinkItem[] = [];
+
+    if (Array.isArray(parsed.externalLinks)) {
+      for (const l of parsed.externalLinks) {
+        if (typeof l?.url === "string" && /^https?:\/\//i.test(l.url)) {
+          candidates.push({
+            anchor: String(l.anchor || l.source || l.url).trim(),
+            url: l.url.trim(),
+            source: typeof l.source === "string" ? l.source : undefined,
+          });
+        }
+      }
+    }
+
+    for (const g of groundingSources) {
+      if (/^https?:\/\//i.test(g.url)) {
+        candidates.push({ anchor: g.title || g.url, url: g.url });
+      }
+    }
+
+    const topicLower = `${params.topic} ${title} ${focusKeyword}`.toLowerCase();
+    if (topicLower.includes("telegram")) {
+      candidates.push({
+        anchor: "FAQ officielle Telegram",
+        url: "https://telegram.org/faq",
+        source: "telegram.org",
+      });
+    }
+
+    const categorySources =
+      VERIFIED_EXTERNAL_SOURCES_BY_CATEGORY[category] || VERIFIED_EXTERNAL_SOURCES_BY_CATEGORY.Guides;
+    candidates.push(...categorySources);
+
+    const toAppend: BlogLinkItem[] = [];
+    for (const c of candidates) {
+      const key = c.url.replace(/\/$/, "").toLowerCase();
+      if (existingUrls.has(key)) continue;
+      existingUrls.add(key);
+      toAppend.push(c);
+      if (extracted.external.length + toAppend.length >= 3) break;
+    }
+
+    if (toAppend.length > 0) {
+      const sectionLines = [
+        "",
+        "## Ressources officielles et sources utiles",
+        "",
+        "Pour approfondir ces bonnes pratiques et vérifier les règles officielles des plateformes :",
+        "",
+        ...toAppend.map((l) => `- [${l.anchor}](${l.url})`),
+      ];
+      contentMarkdown = `${contentMarkdown.trimEnd()}\n${sectionLines.join("\n")}`;
+    }
+  }
+
+  // Ensure at least 2 internal links are present inside contentMarkdown
+  extracted = extractLinksFromMarkdown(contentMarkdown, siteUrl);
+  if (extracted.internal.length < 2) {
+    const existingInt = new Set(extracted.internal.map((l) => l.url.replace(/\/$/, "") || "/"));
+    const fallbackInternal: BlogLinkItem[] = [
+      { anchor: "notre catalogue de services en Dirhams (MAD)", url: "/catalogue" },
+      { anchor: "le fonctionnement de SMMaroc", url: "/fonctionnement" },
+      { anchor: "notre FAQ complète", url: "/faq" },
+    ];
+    const missingInt = fallbackInternal.filter((l) => !existingInt.has(l.url)).slice(0, 2 - extracted.internal.length);
+    if (missingInt.length > 0) {
+      const linksSentence = missingInt.map((l) => `[${l.anchor}](${l.url})`).join(" et ");
+      contentMarkdown = `${contentMarkdown.trimEnd()}\n\nPour passer à l'action dès maintenant, consultez également ${linksSentence}.`;
+    }
+  }
+
+  extracted = extractLinksFromMarkdown(contentMarkdown, siteUrl);
 
   const faq: BlogFaqItem[] = Array.isArray(parsed.faq)
     ? parsed.faq
@@ -704,28 +948,8 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
         .filter((item: BlogFaqItem) => item.question.length > 0 && item.answer.length > 0)
     : [];
 
-  const extracted = extractLinksFromMarkdown(contentMarkdown, siteUrl);
-  const internalLinks: BlogLinkItem[] =
-    extracted.internal.length > 0
-      ? extracted.internal
-      : Array.isArray(parsed.internalLinks)
-        ? parsed.internalLinks
-            .filter((l: any) => l?.url && validPaths.has(String(l.url).split("#")[0].replace(/\/$/, "") || "/"))
-            .map((l: any) => ({ anchor: String(l.anchor || l.url), url: String(l.url) }))
-        : [];
-
-  const externalLinks: BlogLinkItem[] =
-    extracted.external.length > 0
-      ? extracted.external
-      : Array.isArray(parsed.externalLinks)
-        ? parsed.externalLinks
-            .filter((l: any) => typeof l?.url === "string" && /^https?:\/\//i.test(l.url))
-            .map((l: any) => ({
-              anchor: String(l.anchor || l.url),
-              url: String(l.url),
-              source: typeof l.source === "string" ? l.source : undefined,
-            }))
-        : [];
+  const internalLinks: BlogLinkItem[] = extracted.internal;
+  const externalLinks: BlogLinkItem[] = extracted.external;
 
   const coverImagePrompt = String(
     parsed.coverImagePrompt ||

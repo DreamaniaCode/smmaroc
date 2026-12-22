@@ -114,7 +114,7 @@ export function BlogPostEditor({
   const [aiTopic, setAiTopic] = useState("");
   const [aiKeyword, setAiKeyword] = useState("");
   const [aiCategory, setAiCategory] = useState("Guides");
-  const [aiWords, setAiWords] = useState(1500);
+  const [aiWords, setAiWords] = useState(1800);
   const [aiTone, setAiTone] = useState("Expert, pédagogique et orienté action (marché Maroc)");
   const [aiExtra, setAiExtra] = useState("");
   const [aiGenImage, setAiGenImage] = useState(false);
@@ -683,9 +683,9 @@ export function BlogPostEditor({
                     onChange={(e) => setAiWords(Number(e.target.value))}
                     className="h-10 w-full rounded-lg border border-border px-2.5 text-xs bg-background"
                   >
-                    <option value={1200}>~1 200 mots</option>
                     <option value={1500}>~1 500 mots</option>
-                    <option value={2000}>~2 000 mots</option>
+                    <option value={1800}>~1 800 mots (Recommandé SEO)</option>
+                    <option value={2200}>~2 200 mots (Guide pilier)</option>
                   </select>
                 </div>
               </div>
