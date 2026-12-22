@@ -1,6 +1,6 @@
 import { MetadataRoute } from "next";
 import { headers } from "next/headers";
-import { prisma } from "@/lib/db";
+import { ensureBlogTables, prisma } from "@/lib/db";
 import { resolveAbsoluteImageUrl } from "@/lib/blog-seo";
 
 export const dynamic = "force-dynamic";
@@ -75,6 +75,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // Dynamic Blog Posts Routes
   try {
+    await ensureBlogTables();
     const posts = await prisma.blogPost.findMany({
       where: { isPublished: true },
       select: {

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { prisma } from "./db";
+import { ensureBlogTables, prisma } from "./db";
 import { slugify } from "./blog-seo";
 
 export const BLOG_IMAGES_DIR = path.join(process.cwd(), "data", "blog-images");
@@ -86,6 +86,7 @@ export async function saveBlogImageBuffer(
 
   let savedToDb = false;
   try {
+    await ensureBlogTables();
     await prisma.blogImage.upsert({
       where: { filename },
       update: { mimeType: resolvedMime, data: new Uint8Array(buffer) },
@@ -140,6 +141,7 @@ export async function readBlogImage(
   }
 
   try {
+    await ensureBlogTables();
     const record = await prisma.blogImage.findUnique({
       where: { filename },
       select: { data: true, mimeType: true },

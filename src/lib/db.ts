@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 import {catalogAvailabilityWhere} from "./catalog-availability";
 import { databaseUrl } from "./database-url";
 import { sellingPrice } from "./pricing";
+import { ensureBlogSchema } from "./ensure-blog-schema";
 const globalDb=globalThis as unknown as {smmPrisma?:PrismaClient};
 export const prisma=globalDb.smmPrisma ?? new PrismaClient({ datasourceUrl: databaseUrl() });
+export const ensureBlogTables = () => ensureBlogSchema(prisma);
 if(process.env.NODE_ENV!=="production") globalDb.smmPrisma=prisma;
 function normalize(value:any):any {
  if(value instanceof Prisma.Decimal)return value.toNumber();
@@ -91,24 +93,31 @@ export const db={
  },
  blogPost: {
   async findMany(args: any = {}): Promise<any[]> {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.findMany({ ...args, orderBy: args.orderBy ?? { createdAt: "desc" } }));
   },
   async findUnique(args: any) {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.findUnique(args));
   },
   async findFirst(args: any) {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.findFirst(args));
   },
   async create(args: any) {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.create(args));
   },
   async update(args: any) {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.update(args));
   },
   async delete(args: any) {
+    await ensureBlogSchema(prisma);
     return normalize(await prisma.blogPost.delete(args));
   },
   async count(args: any = {}) {
+    await ensureBlogSchema(prisma);
     return prisma.blogPost.count(args);
   }
  },

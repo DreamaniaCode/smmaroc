@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { db, prisma } from "./db";
+import { db, ensureBlogTables, prisma } from "./db";
 import {
   analyzeBlogSeo,
   BlogFaqItem,
@@ -424,6 +424,7 @@ function extractImageFromInteraction(interaction: any): { data: string; mimeType
 }
 
 async function fetchVerifiedInternalResources() {
+  await ensureBlogTables();
   const [publishedPosts, activeServices] = await Promise.all([
     prisma.blogPost.findMany({
       where: { isPublished: true },

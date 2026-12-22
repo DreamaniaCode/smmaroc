@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { ensureBlogTables, prisma } from "@/lib/db";
 import { getSiteUrl, resolveAbsoluteImageUrl } from "@/lib/blog-seo";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +27,7 @@ export async function GET() {
   let itemsXml = "";
 
   try {
+    await ensureBlogTables();
     const posts = await prisma.blogPost.findMany({
       where: { isPublished: true },
       orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],

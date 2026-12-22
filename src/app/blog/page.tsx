@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { prisma } from "@/lib/db";
+import { ensureBlogTables, prisma } from "@/lib/db";
 import { getSiteUrl } from "@/lib/blog-seo";
 import { PublicLayout } from "@/components/design/PublicLayout";
 import { BlogClientIndex, BlogIndexPost } from "@/components/design/BlogClientIndex";
@@ -56,6 +56,7 @@ export default async function BlogIndexPage() {
   let initialPosts: BlogIndexPost[] = [];
 
   try {
+    await ensureBlogTables();
     const rows = await prisma.blogPost.findMany({
       where: { isPublished: true },
       orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],

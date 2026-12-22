@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { prisma } from "@/lib/db";
+import { ensureBlogTables, prisma } from "@/lib/db";
 import {
   computeReadingTime,
   computeWordCount,
@@ -31,6 +31,7 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
   const siteUrl = getSiteUrl();
 
   try {
+    await ensureBlogTables();
     const post = await prisma.blogPost.findUnique({
       where: { slug },
     });
@@ -122,6 +123,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
   }
 
   const siteUrl = getSiteUrl();
+  await ensureBlogTables();
   const post = await prisma.blogPost.findUnique({
     where: { slug },
   });
