@@ -6,7 +6,7 @@ import { slugify } from "./blog-seo";
 
 export const BLOG_IMAGES_DIR = path.join(process.cwd(), "data", "blog-images");
 export const BLOG_IMAGE_FILENAME_REGEX = /^[a-z0-9][a-z0-9-]{0,120}\.(jpg|jpeg|png|webp)$/;
-export const MAX_BLOG_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel body limit safe)
+export const MAX_BLOG_IMAGE_BYTES = 20 * 1024 * 1024; // 20 MB (client compresses large images for Vercel 4.5 MB limit)
 export const ALLOWED_IMAGE_MIMES = ["image/jpeg", "image/jpg", "image/png", "image/webp"] as const;
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -73,7 +73,7 @@ export async function saveBlogImageBuffer(
   }
 
   if (buffer.length > MAX_BLOG_IMAGE_BYTES) {
-    throw new Error("Image trop lourde (max 4 Mo).");
+    throw new Error("Image trop lourde (max 20 Mo).");
   }
 
   const normalizedMime = (mimeType || "image/jpeg").toLowerCase().split(";")[0].trim();

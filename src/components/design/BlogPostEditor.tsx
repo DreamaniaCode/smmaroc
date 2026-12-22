@@ -255,17 +255,80 @@ export function BlogPostEditor({
     }
   };
 
+  const formatFileSize = (bytes: number) => {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+    return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  };
+
+  const optimizeImageForSeo = async (file: File): Promise<File> => {
+    const shouldCheck = file.size > 2.5 * 1024 * 1024;
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new window.Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Impossible de lire l'image."));
+        el.src = url;
+      });
+
+      const maxDim = 1920;
+      const needsResize = img.naturalWidth > maxDim || img.naturalHeight > maxDim;
+      if (!shouldCheck && !needsResize) {
+        return file;
+      }
+
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const exportBlob = (type: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+
+      const baseName = file.name.replace(/\.[^.]+$/, "") || "image";
+      let bestBlob: Blob | null = null;
+      const targetMax = 3.5 * 1024 * 1024;
+
+      for (const quality of [0.86, 0.78, 0.68]) {
+        const candidate = (await exportBlob("image/webp", quality)) || (await exportBlob("image/jpeg", quality));
+        if (!candidate) continue;
+        bestBlob = candidate;
+        if (candidate.size <= targetMax) break;
+      }
+
+      if (bestBlob && bestBlob.size > 0 && (bestBlob.size < file.size || needsResize)) {
+        const ext = bestBlob.type === "image/webp" ? ".webp" : ".jpg";
+        return new File([bestBlob], `${baseName}${ext}`, { type: bestBlob.type });
+      }
+      return file;
+    } catch {
+      return file;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
   const uploadImageFile = async (file: File) => {
-    if (file.size > 4 * 1024 * 1024) {
-      throw new Error("Image trop lourde (max 4 Mo).");
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error("Image trop lourde (max 20 Mo).");
     }
     const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
     if (file.type && !allowed.includes(file.type.toLowerCase())) {
       throw new Error("Format non supporté. Utilisez JPG, PNG ou WebP.");
     }
 
+    const originalSize = file.size;
+    const preparedFile = await optimizeImageForSeo(file);
+    const wasOptimized = preparedFile.size < originalSize;
+
     const body = new FormData();
-    body.append("file", file);
+    body.append("file", preparedFile);
     if (form.slug) body.append("slug", form.slug);
     if (form.title) body.append("title", form.title);
 
@@ -273,11 +336,19 @@ export function BlogPostEditor({
       method: "POST",
       body,
     });
+    if (res.status === 413) {
+      throw new Error("Fichier trop volumineux pour le serveur hébergeur. Essayez une image moins lourde.");
+    }
     const data = await res.json();
     if (!res.ok || !data.url) {
       throw new Error(data.error || "Erreur lors de l'envoi de l'image.");
     }
-    return data as { url: string; coverImage: string; filename: string };
+    return {
+      ...(data as { url: string; coverImage: string; filename: string }),
+      optimizationNote: wasOptimized
+        ? ` (optimisée SEO : ${formatFileSize(originalSize)} → ${formatFileSize(preparedFile.size)})`
+        : "",
+    };
   };
 
   const handleCoverFileSelected = async (file?: File | null) => {
@@ -292,7 +363,7 @@ export function BlogPostEditor({
         coverImage: data.coverImage,
         coverImageAlt: prev.coverImageAlt || (prev.title ? `${prev.title} — SMMaroc` : ""),
       }));
-      setSuccess(`Photo de couverture importée avec succès : ${data.coverImage}`);
+      setSuccess(`Photo de couverture importée avec succès${data.optimizationNote} : ${data.coverImage}`);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -313,7 +384,7 @@ export function BlogPostEditor({
         content: prev.content ? `${prev.content.trimEnd()}\n${snippet}` : snippet.trim(),
       }));
       setEditorMode("edit");
-      setSuccess(`Image insérée dans l'article Markdown : ${data.url}`);
+      setSuccess(`Image insérée dans l'article Markdown${data.optimizationNote} : ${data.url}`);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -1053,7 +1124,7 @@ export function BlogPostEditor({
             {/* Direct Upload Zone */}
             <div>
               <label className="block text-xs font-semibold text-ink mb-1.5">
-                Uploader une photo (JPG, PNG, WebP — max 4 Mo)
+                Uploader une photo (JPG, PNG, WebP — jusqu&apos;à 20 Mo)
               </label>
               <input
                 ref={coverInputRef}
@@ -1100,7 +1171,7 @@ export function BlogPostEditor({
                       Cliquez ou glissez une image ici
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      JPG, PNG ou WebP • stockée dans votre site
+                      Optimisée automatiquement en WebP pour le SEO
                     </span>
                   </div>
                 )}

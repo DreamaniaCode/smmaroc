@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 
     if (file.size > MAX_BLOG_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: "Image trop lourde (max 4 Mo)." },
+        { error: "Image trop lourde (max 20 Mo)." },
         { status: 400 }
       );
     }
