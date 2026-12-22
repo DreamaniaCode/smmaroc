@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -23,6 +23,8 @@ import {
   ChevronDown,
   ChevronUp,
   Info,
+  Upload,
+  X,
 } from "lucide-react";
 import {
   analyzeBlogSeo,
@@ -120,6 +122,11 @@ export function BlogPostEditor({
   const [aiGenerating, setAiGenerating] = useState(false);
   const [imagePrompt, setImagePrompt] = useState("");
   const [generatingImage, setGeneratingImage] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadingInline, setUploadingInline] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const inlineInputRef = useRef<HTMLInputElement | null>(null);
   const [groundingSources, setGroundingSources] = useState<Array<{ title: string; url: string }>>([]);
   const [warning, setWarning] = useState("");
 
@@ -245,6 +252,73 @@ export function BlogPostEditor({
       setError(err.message);
     } finally {
       setAiGenerating(false);
+    }
+  };
+
+  const uploadImageFile = async (file: File) => {
+    if (file.size > 4 * 1024 * 1024) {
+      throw new Error("Image trop lourde (max 4 Mo).");
+    }
+    const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+    if (file.type && !allowed.includes(file.type.toLowerCase())) {
+      throw new Error("Format non supporté. Utilisez JPG, PNG ou WebP.");
+    }
+
+    const body = new FormData();
+    body.append("file", file);
+    if (form.slug) body.append("slug", form.slug);
+    if (form.title) body.append("title", form.title);
+
+    const res = await fetch("/api/blog/upload-image", {
+      method: "POST",
+      body,
+    });
+    const data = await res.json();
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || "Erreur lors de l'envoi de l'image.");
+    }
+    return data as { url: string; coverImage: string; filename: string };
+  };
+
+  const handleCoverFileSelected = async (file?: File | null) => {
+    if (!file) return;
+    setUploadingCover(true);
+    setError("");
+    setWarning("");
+    try {
+      const data = await uploadImageFile(file);
+      setForm((prev) => ({
+        ...prev,
+        coverImage: data.coverImage,
+        coverImageAlt: prev.coverImageAlt || (prev.title ? `${prev.title} — SMMaroc` : ""),
+      }));
+      setSuccess(`Photo de couverture importée avec succès : ${data.coverImage}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setUploadingCover(false);
+      if (coverInputRef.current) coverInputRef.current.value = "";
+    }
+  };
+
+  const handleInlineFileSelected = async (file?: File | null) => {
+    if (!file) return;
+    setUploadingInline(true);
+    setError("");
+    try {
+      const data = await uploadImageFile(file);
+      const snippet = `\n![Illustration](${data.url})\n`;
+      setForm((prev) => ({
+        ...prev,
+        content: prev.content ? `${prev.content.trimEnd()}\n${snippet}` : snippet.trim(),
+      }));
+      setEditorMode("edit");
+      setSuccess(`Image insérée dans l'article Markdown : ${data.url}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setUploadingInline(false);
+      if (inlineInputRef.current) inlineInputRef.current.value = "";
     }
   };
 
@@ -719,9 +793,32 @@ export function BlogPostEditor({
                 </button>
               </div>
 
-              <span className="text-[11px] text-muted-foreground">
-                {seoAudit.wordCount} mots • ~{seoAudit.readingTimeMin} min • {seoAudit.internalLinksCount} liens internes • {seoAudit.externalLinksCount} externes
-              </span>
+              <div className="flex items-center gap-3">
+                <input
+                  ref={inlineInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleInlineFileSelected(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  onClick={() => inlineInputRef.current?.click()}
+                  disabled={uploadingInline}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-card hover:bg-secondary text-xs font-semibold text-ink transition-colors disabled:opacity-50"
+                >
+                  {uploadingInline ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Upload size={12} />
+                  )}
+                  Insérer image
+                </button>
+
+                <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                  {seoAudit.wordCount} mots • ~{seoAudit.readingTimeMin} min • {seoAudit.internalLinksCount} liens internes • {seoAudit.externalLinksCount} externes
+                </span>
+              </div>
             </div>
 
             <div className="p-4">
@@ -929,11 +1026,11 @@ export function BlogPostEditor({
             </div>
           </div>
 
-          {/* Publication & Cover Image AI Card */}
+          {/* Publication & Cover Image Card */}
           <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
             <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
               <ImageIcon size={15} className="text-coral" />
-              Publication &amp; Photo IA
+              Publication &amp; Image de couverture
             </h3>
 
             <div>
@@ -953,9 +1050,66 @@ export function BlogPostEditor({
               </select>
             </div>
 
+            {/* Direct Upload Zone */}
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Uploader une photo (JPG, PNG, WebP — max 4 Mo)
+              </label>
+              <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => void handleCoverFileSelected(e.target.files?.[0])}
+              />
+              <div
+                onClick={() => coverInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragActive(false);
+                  void handleCoverFileSelected(e.dataTransfer.files?.[0]);
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    coverInputRef.current?.click();
+                  }
+                }}
+                className={`cursor-pointer rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
+                  dragActive
+                    ? "border-coral bg-coral-tint/60"
+                    : "border-border bg-background hover:border-coral/60 hover:bg-ivory-deep/50"
+                }`}
+              >
+                {uploadingCover ? (
+                  <div className="flex flex-col items-center gap-1.5 text-coral py-1">
+                    <Loader2 size={20} className="animate-spin" />
+                    <span className="text-xs font-semibold">Envoi de l&apos;image en cours...</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-1 py-1">
+                    <Upload size={20} className="text-coral" />
+                    <span className="text-xs font-semibold text-ink">
+                      Cliquez ou glissez une image ici
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      JPG, PNG ou WebP • stockée dans votre site
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-ink">
-                URL de l&apos;image de couverture
+                Ou URL de l&apos;image de couverture
               </label>
               <input
                 type="text"
@@ -965,7 +1119,7 @@ export function BlogPostEditor({
                 className="mt-1 h-9 w-full rounded-lg border border-border px-3 text-xs bg-background font-mono"
               />
               {form.coverImage && (
-                <div className="mt-2 rounded-lg border border-border overflow-hidden h-36 relative bg-ivory-deep">
+                <div className="mt-2 rounded-lg border border-border overflow-hidden h-36 relative bg-ivory-deep group">
                   <Image
                     src={form.coverImage}
                     alt={form.coverImageAlt || "Aperçu couverture"}
@@ -973,6 +1127,15 @@ export function BlogPostEditor({
                     className="object-cover"
                     unoptimized
                   />
+                  <button
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, coverImage: "" }))}
+                    className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-red-600 transition-colors"
+                    title="Retirer l'image"
+                    aria-label="Retirer l'image de couverture"
+                  >
+                    <X size={13} />
+                  </button>
                 </div>
               )}
             </div>
@@ -990,13 +1153,13 @@ export function BlogPostEditor({
               />
             </div>
 
-            <div className="space-y-2 pt-1 border-t border-border">
+            <div className="space-y-2 pt-2 border-t border-border">
               <label className="block text-xs font-semibold text-ink">
-                Prompt image IA (Nano Banana 16:9)
+                Option IA — Nano Banana 16:9 (compte facturé)
               </label>
               <textarea
                 rows={2}
-                placeholder="Laissez vide pour générer depuis le titre..."
+                placeholder="Prompt pour générer via IA (si facturation active)..."
                 value={imagePrompt}
                 onChange={(e) => setImagePrompt(e.target.value)}
                 className="w-full rounded-lg border border-border p-2.5 text-xs bg-background"
