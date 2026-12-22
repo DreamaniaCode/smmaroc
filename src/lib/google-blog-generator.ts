@@ -284,6 +284,7 @@ export interface GenerateSeoBlogParams {
   tone?: string;
   extraInstructions?: string;
   generateImage?: boolean;
+  useGoogleSearch?: boolean;
   textModelOverride?: string;
   imageModelOverride?: string;
 }
@@ -560,8 +561,7 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
 4. Maillage interne STRICTEMENT VÉRIFIÉ :
    - Insère 3 à 5 liens internes Markdown [ancre naturelle](/chemin) UNIQUEMENT choisis parmi la liste officielle fournie ci-dessous. N'invente JAMAIS de nouvelle URL interne.
 5. Liens externes d'autorité :
-   - Utilise Google Search pour trouver des sources officielles et réelles (ex: centres d'aide Meta/Instagram, TikTok Business, YouTube Creators, Google Search Central, études reconnues comme DataReportal, Hootsuite, HubSpot, Buffer).
-   - Insère 2 à 4 liens externes Markdown [ancre descriptive](https://url-exacte-verifiee) uniquement vers des URLs réellement vérifiées et existantes.
+   - Insère 2 à 4 liens externes Markdown [ancre descriptive](https://url-officielle) vers des sources officielles fiables et pérennes adaptées au sujet (ex : https://help.instagram.com/, https://business.instagram.com/, https://support.tiktok.com/, https://www.tiktok.com/business/, https://support.google.com/youtube/, https://developers.google.com/search/docs, https://www.facebook.com/business/help, https://datareportal.com/). N'invente JAMAIS d'URL profonde susceptible d'être en erreur 404 : si tu n'as pas de recherche Google en direct, privilégie les pages d'accueil ou centres d'aide officiels ci-dessus.
 6. FAQ structurée (schema FAQPage) :
    - Fournis 4 à 6 questions fréquentes alignées sur l'intention de recherche Google ("People Also Ask"), avec des réponses claires et autonomes (2 à 4 phrases chacune). Ne duplique pas un bloc FAQ brut à la fin du Markdown car la FAQ structurée est affichée automatiquement dans une section dédiée.
 7. Image de couverture :
@@ -593,46 +593,62 @@ TES EXIGENCES SEO PROFESSIONNELLES (E-E-A-T, Google Helpful Content, Search Cons
     .join("\n");
 
   const ai = createGenAIClient(apiKey, 180_000);
-  let usedGrounding = true;
+  const wantGrounding = Boolean(params.useGoogleSearch);
+  let usedGrounding = false;
   const textModels = dedupeModels(textModel, FREE_TIER_TEXT_FALLBACKS);
 
-  const { value: interaction, modelUsed: textModelUsed } = await runWithRetryAndFallback(
-    textModels,
-    async (model) => {
-      try {
-        usedGrounding = true;
-        return await ai.interactions.create({
-          model,
-          system_instruction: systemInstruction,
-          input: userPrompt,
-          tools: [{ type: "google_search" }],
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: BLOG_SEO_JSON_SCHEMA,
-          },
-        });
-      } catch (err: any) {
-        if (isAuthError(err) || isTransientGeminiError(err)) {
-          throw err;
+  let interaction: any;
+  let textModelUsed = textModel;
+
+  try {
+    const res = await runWithRetryAndFallback(textModels, async (model) => {
+      if (wantGrounding) {
+        try {
+          usedGrounding = true;
+          return await ai.interactions.create({
+            model,
+            system_instruction: systemInstruction,
+            input: userPrompt,
+            tools: [{ type: "google_search" }],
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: BLOG_SEO_JSON_SCHEMA,
+            },
+          });
+        } catch (err: any) {
+          if (isAuthError(err) || isHighDemandError(err)) {
+            throw err;
+          }
+          console.warn(
+            `[GEMINI_GROUNDING_FALLBACK] Grounded generation failed on ${model} (${err?.message}). Retrying without google_search tool.`
+          );
         }
-        console.warn(
-          `[GEMINI_GROUNDING_FALLBACK] Grounded structured generation failed on ${model} (${err?.message}). Retrying without google_search tool.`
-        );
-        usedGrounding = false;
-        return await ai.interactions.create({
-          model,
-          system_instruction: systemInstruction,
-          input: userPrompt,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: BLOG_SEO_JSON_SCHEMA,
-          },
-        });
       }
+
+      usedGrounding = false;
+      return await ai.interactions.create({
+        model,
+        system_instruction: systemInstruction,
+        input: userPrompt,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: BLOG_SEO_JSON_SCHEMA,
+        },
+      });
+    });
+
+    interaction = res.value;
+    textModelUsed = res.modelUsed;
+  } catch (err: any) {
+    if (isQuotaError(err)) {
+      throw new Error(
+        `Quota Gemini dépassé (429) sur tous les modèles gratuits essayés (${textModels.join(", ")}). Vérifiez votre quota sur https://aistudio.google.com/rate-limit ou activez la facturation sur https://aistudio.google.com/spend.`
+      );
     }
-  );
+    throw err;
+  }
 
   const rawText = interaction?.output_text;
   if (!rawText || typeof rawText !== "string") {

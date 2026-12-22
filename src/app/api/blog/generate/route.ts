@@ -37,7 +37,8 @@ export async function POST(req: NextRequest) {
       tone: typeof body.tone === "string" ? body.tone : undefined,
       extraInstructions:
         typeof body.extraInstructions === "string" ? body.extraInstructions : undefined,
-      generateImage: body.generateImage !== false,
+      generateImage: Boolean(body.generateImage),
+      useGoogleSearch: Boolean(body.useGoogleSearch),
       textModelOverride: typeof body.textModel === "string" ? body.textModel : undefined,
       imageModelOverride: typeof body.imageModel === "string" ? body.imageModel : undefined,
     });

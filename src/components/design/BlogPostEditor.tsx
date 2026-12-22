@@ -115,7 +115,8 @@ export function BlogPostEditor({
   const [aiWords, setAiWords] = useState(1500);
   const [aiTone, setAiTone] = useState("Expert, pédagogique et orienté action (marché Maroc)");
   const [aiExtra, setAiExtra] = useState("");
-  const [aiGenImage, setAiGenImage] = useState(true);
+  const [aiGenImage, setAiGenImage] = useState(false);
+  const [aiUseSearch, setAiUseSearch] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
   const [imagePrompt, setImagePrompt] = useState("");
   const [generatingImage, setGeneratingImage] = useState(false);
@@ -195,6 +196,7 @@ export function BlogPostEditor({
           tone: aiTone,
           extraInstructions: aiExtra.trim() || undefined,
           generateImage: aiGenImage,
+          useGoogleSearch: aiUseSearch,
           autoSave: false,
         }),
       });
@@ -568,15 +570,26 @@ export function BlogPostEditor({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={aiGenImage}
-                  onChange={(e) => setAiGenImage(e.target.checked)}
-                  className="rounded text-coral focus:ring-coral"
-                />
-                Générer aussi la photo de couverture IA (Nano Banana 16:9)
-              </label>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aiGenImage}
+                    onChange={(e) => setAiGenImage(e.target.checked)}
+                    className="rounded text-coral focus:ring-coral"
+                  />
+                  Générer la photo IA (Nano Banana — facturé)
+                </label>
+                <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aiUseSearch}
+                    onChange={(e) => setAiUseSearch(e.target.checked)}
+                    className="rounded text-coral focus:ring-coral"
+                  />
+                  Recherche Google en direct (compte facturé)
+                </label>
+              </div>
 
               <button
                 type="button"
