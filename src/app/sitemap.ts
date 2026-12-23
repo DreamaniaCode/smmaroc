@@ -5,6 +5,15 @@ import { resolveAbsoluteImageUrl } from "@/lib/blog-seo";
 
 export const dynamic = "force-dynamic";
 
+function escapeSitemapUrl(url: string): string {
+  return url
+    .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let baseUrl = process.env.NEXT_PUBLIC_APP_URL;
 
@@ -87,13 +96,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       orderBy: [{ publishedAt: "desc" }, { updatedAt: "desc" }],
     });
 
-    const blogRoutes: MetadataRoute.Sitemap = posts.map((post) => ({
-      url: `${baseUrl}/blog/${post.slug}`,
-      lastModified: post.updatedAt || post.publishedAt || new Date(),
-      changeFrequency: "weekly",
-      priority: 0.8,
-      ...(post.coverImage ? { images: [resolveAbsoluteImageUrl(post.coverImage, baseUrl)] } : {}),
-    }));
+    const blogRoutes: MetadataRoute.Sitemap = posts.map((post) => {
+      const resolvedImg = post.coverImage
+        ? resolveAbsoluteImageUrl(post.coverImage, baseUrl)
+        : "";
+      const safeImg = /^https?:\/\//i.test(resolvedImg)
+        ? escapeSitemapUrl(resolvedImg)
+        : "";
+
+      return {
+        url: `${baseUrl}/blog/${post.slug}`,
+        lastModified: post.updatedAt || post.publishedAt || new Date(),
+        changeFrequency: "weekly",
+        priority: 0.8,
+        ...(safeImg ? { images: [safeImg] } : {}),
+      };
+    });
 
     return [...staticRoutes, ...blogRoutes];
   } catch (error) {
